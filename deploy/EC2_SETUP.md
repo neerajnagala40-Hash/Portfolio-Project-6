@@ -58,7 +58,7 @@ APP_URL=https://<API_HOST>
 MONGODB_URI=$MONGO
 JWT_SECRET=$JWT
 CLIENT_URL=https://<render-site>.onrender.com
-TRUST_PROXY_HOPS=1
+TRUST_PROXY_HOPS=4
 SMTP_HOST=smtp-relay.brevo.com
 SMTP_PORT=587
 SMTP_USER=<brevo-login>
@@ -113,6 +113,7 @@ curl -s https://<API_HOST>/healthz
   sudo tail -f /var/log/nginx/access.log   # then log in on the site
   ```
   and compare with `X-Forwarded-For` (add `$http_x_forwarded_for` to the log format temporarily if needed). If logins through the site all show Render's address, the login limiter's per-IP counter would lump every visitor together: set `TRUST_PROXY_HOPS` to 1 + the number of addresses Render adds, reload, and record the decision in PROGRESS. (The per-account limit works either way.)
+  **Result on 2026-12-20:** through the site, Nginx saw Render's address with `X-Forwarded-For: <client>, <Cloudflare>, <Cloudflare>`, so Node sees four proxy hops (Cloudflare ×2, Render, Nginx): `TRUST_PROXY_HOPS=4`. Re-count if Render changes its edge (one extra or missing Cloudflare hop would shift `req.ip`).
 - The browser console has no CSP errors on any page; Lighthouse on the site (PageSpeed Insights if the API quota is used up).
 - A reminder: `/ops` shows `reminders.lastRunAt` an hour after start.
 
