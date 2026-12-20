@@ -27,7 +27,7 @@ None. All answered on 2026-12-20 (see the decisions table).
 
 ## Waiting for the owner
 1. ~~Review and test locally~~ ✅ done; ~~public repo + push~~ ✅ https://github.com/neerajnagala40-Hash/Portfolio-Project-6
-2. Next: Atlas database user; AWS account + EC2 (follow `deploy/EC2_SETUP.md`; secrets typed on the server only); Render Blueprint; fill in the two addresses; live checks incl. counting proxies and Lighthouse; branch `v1-live`.
+2. ✅ API live on EC2 (ap-south-1, t3.micro, Elastic IP 13.205.85.228): https://13-205-85-228.sslip.io (Nginx + Let's Encrypt, PM2 online, Atlas connected, SMTP verified, reminder job running). Next: Render Blueprint, CLIENT_URL, seed Atlas, live checks, `v1-live`. Earlier list: Atlas database user; AWS account + EC2 (follow `deploy/EC2_SETUP.md`; secrets typed on the server only); Render Blueprint; fill in the two addresses; live checks incl. counting proxies and Lighthouse; branch `v1-live`.
 
 ## Local setup done
 - **Local MongoDB is a replica set** (2026-12-20, B2): `replication.replSetName: rs0` added to `/opt/homebrew/etc/mongod.conf` (backup: `mongod.conf.bak-before-rs0`), service restarted, `rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] })`. Node is PRIMARY. Projects 4–5 connect unchanged.
@@ -81,6 +81,7 @@ None. All answered on 2026-12-20 (see the decisions table).
 5. Say "start the build": Claude runs Phases 1–8, committing after each, explaining each in plain words, and stops only for the owner's review before pushing and for AWS at Phase 8.
 
 ## Session log
+- **2026-12-20:** owner set up Atlas user (readWrite on `tripweave`, cluster shared with HireHub), AWS Free plan, EC2 t3.micro in Mumbai with Elastic IP 13.205.85.228, Node 24 + Nginx + PM2 + ufw + 1 GB swap, `.env` typed on the server (`read -s`, chmod 600), PM2 startup, logrotate, certbot HTTPS for `13-205-85-228.sslip.io` (renewal dry run OK). Problem met: SSH timed out until the security group's SSH source was set to the owner's current IP. `render.yaml` now points at the API.
 - **2026-12-20:** owner tested locally ("It looks good") and approved; created the public repo `Portfolio-Project-6` and pushed `main`. Next: Atlas, AWS/EC2, Render (deploy/EC2_SETUP.md).
 - **2026-12-20 (build session 1, cont.):** Phase 8 preparation: `deploy/` (Nginx site, PM2 ecosystem, logrotate, deploy script, step-by-step EC2_SETUP.md), `render.yaml` with its consistency test, `HOST` binding, guide deployment section, interview box and questions 78–83 (83 in total). Fresh-clone rehearsal. Stopped for the owner's review: nothing pushed, no accounts touched.
 - **2026-12-20 (build session 1, cont.):** Phase 7: `/ops` status page, Postman collection (generated, tested), Gulp image step and landing illustration, vendor chunk split, `useOptimistic` delete, README draft and TESTING.md; corrected the Phase 6 test count (171, not 187). 178 server + 96 client tests.

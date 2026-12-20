@@ -23,12 +23,12 @@ services:
       # WebSockets can't go through Render's rewrite, so Socket.io connects
       # to the API directly (CORS on the API allows this site's origin).
       - key: VITE_SOCKET_URL
-        value: https://API-HOST-PLACEHOLDER.sslip.io
+        value: https://13-205-85-228.sslip.io
     routes:
       # Same-origin /api: the refresh cookie stays first-party (SameSite=Strict).
       - type: rewrite
         source: /api/*
-        destination: https://API-HOST-PLACEHOLDER.sslip.io/api/*
+        destination: https://13-205-85-228.sslip.io/api/*
       # Client-side routing: every other path serves the app.
       - type: rewrite
         source: /*
@@ -36,7 +36,7 @@ services:
     headers:
       - path: /*
         name: Content-Security-Policy
-        value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://API-HOST-PLACEHOLDER.sslip.io wss://API-HOST-PLACEHOLDER.sslip.io; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+        value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://13-205-85-228.sslip.io wss://13-205-85-228.sslip.io; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
       - path: /*
         name: X-Content-Type-Options
         value: nosniff
