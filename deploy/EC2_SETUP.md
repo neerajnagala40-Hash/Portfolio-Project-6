@@ -124,6 +124,13 @@ cd ~/tripweave && ./deploy/deploy.sh   # pull, npm ci, unit tests, pm2 reload, h
 ```
 The site redeploys by itself when `main` changes (`autoDeploy`).
 
+## Pausing the server between interviews (saves credits)
+AWS charges by the hour while the instance is **running**, whether anyone visits or not. Stopping it pauses the compute charge; the disk and the Elastic IP are still charged while it is stopped (a public IPv4 address is billed whether or not it is in use), so stopping saves roughly two-thirds, not all of it. Check **Billing → Free plan** for real numbers.
+- **Stop:** EC2 → Instances → `tripweave-api` → Instance state → **Stop instance**. Keep the Elastic IP (releasing it would change the API address, the certificate name and `render.yaml`).
+- **Start (10 minutes before an interview):** Instance state → **Start instance**, wait for *3/3 checks passed*, then open `https://13-205-85-228.sslip.io/healthz`. PM2 starts the API on boot (`pm2 startup`), the address stays the same, and certbot's timer renews the certificate soon after boot if it fell due while stopped.
+- While it is stopped the Render site still loads, but logging in fails ("can't reach the server"). Atlas is unaffected.
+- The reminder job only runs while the API is up, so stopped weeks send no reminders (at most once, never a backlog).
+
 ## Troubleshooting
 | Symptom | Look at |
 |---|---|

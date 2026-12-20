@@ -16,7 +16,16 @@
 >
 > Open the Paris trip as the owner in one browser and as the editor in another to see live editing and presence.
 
-_Screenshots: added at deploy (`docs/screenshots/`)._
+## Screenshots
+
+| | |
+|---|---|
+| ![Landing page](docs/screenshots/01-landing.png) | ![My trips](docs/screenshots/02-trips.png) |
+| **Landing page** | **My trips** |
+| ![Trip board: days, places, find places, people and the public link](docs/screenshots/03-trip-board.png) | ![Shortest route dialog: 3.3 km instead of 4.5 km](docs/screenshots/04-route.png) |
+| **Trip board**: days and places, search, members and roles | **Shortest route**: graph + Dijkstra, nearest neighbour, then 2-opt/Or-opt |
+| ![Money tab: expenses, budget by category, balances and settle-up](docs/screenshots/05-money.png) | ![Public read-only share view](docs/screenshots/06-share-view.png) |
+| **Money**: split expenses, budget, balances, fewest payments to settle up | **Public link**: read-only itinerary, no names or money |
 
 ## What it does
 - **Plan together, live.** Invite people by email (or a link) as editors or viewers. Every change appears for everyone at once over Socket.io, with who is looking at which day.

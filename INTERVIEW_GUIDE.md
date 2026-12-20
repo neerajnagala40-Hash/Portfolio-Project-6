@@ -6,6 +6,7 @@
 **Progress:** Phases 0–8 ✅, deployed 2026-12-20. Site: https://tripweave-txel.onrender.com · API: https://13-205-85-228.sslip.io · Repo: https://github.com/neerajnagala40-Hash/Portfolio-Project-6
 
 > ### ⏰ Before an interview
+> 0. **If you stopped the EC2 instance to save credits:** start it (EC2 → Instances → `tripweave-api` → Instance state → Start) and wait for *3/3 checks passed* (deploy/EC2_SETUP.md, "Pausing the server").
 > 1. **10 minutes before:** open https://13-205-85-228.sslip.io/healthz (EC2 never sleeps, but this proves Atlas is reachable), then https://tripweave-txel.onrender.com (static sites don't sleep either; this warms the cache).
 > 2. Log in as `owner@tripweave.demo` in one window and `editor@tripweave.demo` in a private window, both on the Paris trip: move a place to show live editing and presence.
 > 3. Have ready: the Money tab (settle-up), a route preview on day 1, `/api-docs`, and this guide's §7.
