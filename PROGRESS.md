@@ -1,6 +1,6 @@
 # TripWeave: Progress
 
-**Current status:** Phases 1–7 ✅ and Phase 8's preparation ✅ (2026-12-20). **Next: the owner reviews and tests locally.** Then, with the owner: create the public repo and push, Atlas user, EC2 (AWS account), Render, live checks, `v1-live` (deploy/EC2_SETUP.md) (owner: "complete all phases from start to end, go ahead with the best settings"). Stop only for the owner's review before pushing, and AWS/Atlas/Render accounts at Phase 8.
+**Current status:** Phases 1–7 ✅ and Phase 8's preparation ✅ (2026-12-20). Owner tested locally and approved (2026-12-20); public repo created and pushed. **Next (owner):** Atlas user, EC2 (AWS account), Render, live checks, `v1-live` (deploy/EC2_SETUP.md) (owner: "complete all phases from start to end, go ahead with the best settings"). Stop only for the owner's review before pushing, and AWS/Atlas/Render accounts at Phase 8.
 
 ---
 
@@ -26,8 +26,8 @@
 None. All answered on 2026-12-20 (see the decisions table).
 
 ## Waiting for the owner
-1. **Review and test locally** (`npm run seed -- --yes`, both dev servers, demo logins in README).
-2. Then, together: create the public GitHub repo `Portfolio-Project-6` and push; Atlas database user; AWS account + EC2 (follow `deploy/EC2_SETUP.md`; secrets typed on the server only); Render Blueprint; fill in the two addresses; live checks incl. counting proxies and Lighthouse; branch `v1-live`.
+1. ~~Review and test locally~~ ✅ done; ~~public repo + push~~ ✅ https://github.com/neerajnagala40-Hash/Portfolio-Project-6
+2. Next: Atlas database user; AWS account + EC2 (follow `deploy/EC2_SETUP.md`; secrets typed on the server only); Render Blueprint; fill in the two addresses; live checks incl. counting proxies and Lighthouse; branch `v1-live`.
 
 ## Local setup done
 - **Local MongoDB is a replica set** (2026-12-20, B2): `replication.replSetName: rs0` added to `/opt/homebrew/etc/mongod.conf` (backup: `mongod.conf.bak-before-rs0`), service restarted, `rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] })`. Node is PRIMARY. Projects 4–5 connect unchanged.
@@ -81,6 +81,7 @@ None. All answered on 2026-12-20 (see the decisions table).
 5. Say "start the build": Claude runs Phases 1–8, committing after each, explaining each in plain words, and stops only for the owner's review before pushing and for AWS at Phase 8.
 
 ## Session log
+- **2026-12-20:** owner tested locally ("It looks good") and approved; created the public repo `Portfolio-Project-6` and pushed `main`. Next: Atlas, AWS/EC2, Render (deploy/EC2_SETUP.md).
 - **2026-12-20 (build session 1, cont.):** Phase 8 preparation: `deploy/` (Nginx site, PM2 ecosystem, logrotate, deploy script, step-by-step EC2_SETUP.md), `render.yaml` with its consistency test, `HOST` binding, guide deployment section, interview box and questions 78–83 (83 in total). Fresh-clone rehearsal. Stopped for the owner's review: nothing pushed, no accounts touched.
 - **2026-12-20 (build session 1, cont.):** Phase 7: `/ops` status page, Postman collection (generated, tested), Gulp image step and landing illustration, vendor chunk split, `useOptimistic` delete, README draft and TESTING.md; corrected the Phase 6 test count (171, not 187). 178 server + 96 client tests.
 - **2026-12-20 (build session 1, cont.):** Phase 6: expense splits (pure, property-tested), Expense/Settlement/Balance models, expenses and payments in transactions with rollback and invariant tests, balances + settle-up suggestions, currency lock and leave guard, owner share link with public read-only page, reminder job (trip start + weekly digest, idempotent claims), seeded demo money; client Money tab (budget bar, categories, balances, suggestions, payments), expense dialog with live split preview, payment dialog, share panel, `/share` page, live money events. Event bus now drains on shutdown (found as a flaky "client was closed" in tests). 171 server + 94 client tests; checked in Chrome.
