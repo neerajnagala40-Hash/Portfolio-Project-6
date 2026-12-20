@@ -3,14 +3,14 @@
 > The code shows **what** exists. This guide records **why**, what was left out, and the trade-offs, so every decision can be explained in an interview.
 > Written **alongside** the code, phase by phase (11 sections from `../Project Interview Guide Checklist for every project.pdf`).
 
-**Progress:** Phase 0 ✅ · Phase 1 ✅ · Phase 2 ✅ · Phase 3 ✅ · Phase 4 ✅ · Phase 5 ✅ (all 2026-12-20)
+**Progress:** Phases 0–8 ✅, deployed 2026-12-20. Site: https://tripweave-txel.onrender.com · API: https://13-205-85-228.sslip.io · Repo: https://github.com/neerajnagala40-Hash/Portfolio-Project-6
 
 > ### ⏰ Before an interview
-> 1. **10 minutes before:** open `https://<API_HOST>/healthz` (EC2 never sleeps, but this proves Atlas is reachable), then the Render site (static sites don't sleep either; this warms the cache).
+> 1. **10 minutes before:** open https://13-205-85-228.sslip.io/healthz (EC2 never sleeps, but this proves Atlas is reachable), then https://tripweave-txel.onrender.com (static sites don't sleep either; this warms the cache).
 > 2. Log in as `owner@tripweave.demo` in one window and `editor@tripweave.demo` in a private window, both on the Paris trip: move a place to show live editing and presence.
 > 3. Have ready: the Money tab (settle-up), a route preview on day 1, `/api-docs`, and this guide's §7.
-> 4. If the demo data looks messy, reseed from your Mac (`npm run seed -- --remote`, type the database name back).
-> *(Exact addresses are added here once deployed.)*
+> 4. If the demo data looks messy, reseed from your Mac: in Atlas → Network Access add your current IP as *temporary*, then in `server/` run `read -s "MONGO?Atlas URI: "; echo`, `MONGODB_URI="$MONGO" npm run seed -- --remote` (type `tripweave` back), `unset MONGO`. (That `read` form is for the Mac's zsh; on the server's bash it is `read -s -p`.)
+> 5. If SSH to the server times out, your home IP changed: update the security group's port-22 rule to *My IP*. The site and API aren't affected.
 
 ---
 

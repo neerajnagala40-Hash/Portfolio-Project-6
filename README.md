@@ -2,7 +2,9 @@
 
 **A collaborative trip planner.** Plan a trip with friends in real time, let the app order each day's places by travel distance and fit them into opening hours, and split the costs fairly.
 
-> **Live demo:** _added at deploy (Phase 8)_ · **API docs:** `/api-docs` on the API
+> **Live demo:** https://tripweave-txel.onrender.com · **API:** https://13-205-85-228.sslip.io ([API docs](https://13-205-85-228.sslip.io/api-docs), [health](https://13-205-85-228.sslip.io/healthz))
+>
+> Site on Render (static), API on AWS EC2 (Nginx → PM2 → Node), database on MongoDB Atlas. Lighthouse (PageSpeed Insights, live site): **100 / 100 / 100 / 100** on mobile and desktop.
 >
 > **Demo logins** (after `npm run seed`, and on the live demo):
 >
