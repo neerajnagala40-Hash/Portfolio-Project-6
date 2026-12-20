@@ -1,6 +1,6 @@
 # TripWeave: Progress
 
-**Current status:** Phase 2 (trips, days, places, roles, dataset, seed) ✅ done 2026-12-20. **Next:** Phase 3 (algorithms, tests first: route optimiser, scheduler, search index, settle-up + endpoints), then Phases 4–8 without stopping (owner: "complete all phases from start to end, go ahead with the best settings"). Stop only for the owner's review before pushing, and AWS/Atlas/Render accounts at Phase 8.
+**Current status:** Phase 3 (algorithms + endpoints) ✅ done 2026-12-20. **Next:** Phase 4 (client foundation), then Phases 5–8 without stopping (owner: "complete all phases from start to end, go ahead with the best settings"). Stop only for the owner's review before pushing, and AWS/Atlas/Render accounts at Phase 8.
 
 ---
 
@@ -11,7 +11,7 @@
 | 0 | Planning: course check, differences from P1–5, decisions, docs | ✅ Done | 2026-12-20 |
 | 1 | Server foundation: config (replica-set check), errors, logging, auth (access + refresh), profiles + avatar (GridFS), Swagger skeleton | ✅ Done (43 tests) | 2026-12-20 |
 | 2 | Trips, days, places, roles, fractional ordering, places dataset + seed | ✅ Done (83 tests) | 2026-12-20 |
-| 3 | Algorithms, tests first: route optimiser, scheduler, search index, settle-up + endpoints | ⏳ | |
+| 3 | Algorithms, tests first: route optimiser, scheduler, search index, settle-up + endpoints | ✅ Done (122 tests; settle-up endpoint comes with expenses in Phase 6) | 2026-12-20 |
 | 4 | Client foundation: Vite, router, auth, Redux, trips, itinerary UI, search | ⏳ | |
 | 5 | Collaboration: invites (transaction), Socket.io rooms, live editing, presence, activity | ⏳ | |
 | 6 | Expenses with splits (transactions), balances, settle-up UI, reminders job, share link | ⏳ | |
@@ -46,6 +46,8 @@ Nothing until the review before pushing (after Phase 7) and the AWS account at P
 | Autonomy | Build all 8 phases from start to end without stopping, choosing the best settings; owner reviews before any push | Owner, 2026-12-20 |
 | Phase 1 details | `/auth/me` dropped in favour of `/api/me` (profile router owns it); avatar GET is public with a versioned URL (`?v=updatedAt`, 1-year immutable cache); changing the password revokes every session and signs this browser in again; production `trust proxy` defaults to 1 (Nginx), 3 on the Render fallback | Claude (delegated), 2026-12-20 |
 | Phase 2 details | Members embedded in the trip; places are their own documents with fractional positions (not an array in Day); a trip's place copies the catalogue entry (link kept); dates as `YYYY-MM-DD` strings, times as minutes; trip length ≤ 30 days, ≤ 25 places/day; changing dates refuses (409) to drop days that still have places; catalogue synced from `server/data/places.json` at every start-up (upsert), so production needs no seed; dataset = 200 places in Paris, Rome, Tokyo, Delhi, London | Claude (delegated), 2026-12-20 |
+| Phase 3 details | Route: k=4 nearest + Prim MST edges, Dijkstra all-pairs, best of nearest-neighbour / MST tour / user's order each improved by 2-opt + Or-opt (Or-opt added because 2-opt alone was 16.6 % off in the worst case); preview for anyone, apply for editors (recomputed on the server). Scheduler: bookings first, min-heap (earliest start, priority, close), rescue pass for must-sees; computed on request, not stored. Travel model: faster of walking 4.5 km/h and transit 10 min + 20 km/h; 15 min when coordinates are missing. Search: hash maps + sorted tokens/names with binary search, bulk build. Settle-up endpoint in Phase 6 | Claude (delegated), 2026-12-20 |
+| Owner instruction | Build all remaining phases in one go, no pausing between phases (saved as a memory) | Owner, 2026-12-20 |
 | Everything else | Proposals B1–B18 in PROJECT_SPEC Part B §2, adopted unless the owner objects | Claude (delegated), 2026-12-20 |
 
 ---
@@ -73,6 +75,7 @@ Nothing until the review before pushing (after Phase 7) and the AWS account at P
 5. Say "start the build": Claude runs Phases 1–8, committing after each, explaining each in plain words, and stops only for the owner's review before pushing and for AWS at Phase 8.
 
 ## Session log
+- **2026-12-20 (build session 1, cont.):** Phase 3: four algorithms written tests first (route optimiser, scheduler, search index, settle-up) with property tests and a brute-force comparison; endpoints for route preview/apply, schedule and search; `npm run bench:search`. 122 tests pass.
 - **2026-12-20 (build session 1, cont.):** Phase 2 built: Trip/Day/Place/CatalogPlace models, permission table + `access()` middleware (404 strangers, 403 wrong role), trips CRUD with day creation and date changes in transactions, cascade delete in a transaction, places CRUD + catalogue copy + move across days + version conflicts, 200-place dataset with a validity test, `npm run seed` (3 demo users, Paris and Delhi trips). 83 tests pass.
 - **2026-12-20 (build session 1):** set up the local replica set `rs0`; Phase 1 built: config with replica-set start-up check, errors, Winston logger, auth (access JWT + rotating refresh cookie with reuse detection, adapted from P5), profile (name, password change), avatars in GridFS (magic-byte check, 1 MB), transaction helper with rollback tests, Swagger skeleton with routes ↔ spec test. 43 tests pass.
 - **2026-12-20 (planning, from the Project 5 session):** owner shared the brief. Claude compared it with Projects 1–5, checked it against the course PDF (aligned; certbot the only outside tool), flagged 5 corrections (HTTPS, local replica set, Dijkstra on a complete graph, settle-up "minimum", one PM2 process), recommended 8 phases, and (owner asked for $0) a free AWS plan with a Render fallback for the API, and wrote CLAUDE.md, PROJECT_SPEC.md, PROGRESS.md, README.md and the INTERVIEW_GUIDE.md skeleton. 5 questions left for the owner. Later the same day the owner answered all 5: 8 phases, AWS Free plan + Render fallback ($0), sslip.io + certbot, reuse P5's parts, course extras yes; and asked for all phases to be built start to end with the best settings.

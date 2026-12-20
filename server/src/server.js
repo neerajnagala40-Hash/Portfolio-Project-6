@@ -7,6 +7,7 @@ import { connectDatabase, disconnectDatabase } from './config/database.js';
 import { createApp } from './app.js';
 import { verifyEmailTransport } from './services/email.js';
 import { syncCatalog } from './services/catalog.js';
+import { rebuildSearchIndex } from './services/search-index.js';
 
 async function start() {
   try {
@@ -18,7 +19,8 @@ async function start() {
 
   try {
     const catalog = await syncCatalog();
-    logger.info('Places catalogue ready', catalog);
+    const indexed = await rebuildSearchIndex();
+    logger.info('Places catalogue ready', { ...catalog, indexed });
   } catch (error) {
     // The app still works without a fresh catalogue (trips, expenses), so
     // this is logged loudly but doesn't stop start-up.

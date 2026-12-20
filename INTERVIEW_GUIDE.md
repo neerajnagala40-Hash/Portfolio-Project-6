@@ -3,7 +3,7 @@
 > The code shows **what** exists. This guide records **why**, what was left out, and the trade-offs, so every decision can be explained in an interview.
 > Written **alongside** the code, phase by phase (11 sections from `../Project Interview Guide Checklist for every project.pdf`).
 
-**Progress:** Phase 0 ✅ · Phase 1 ✅ · Phase 2 ✅ (all 2026-12-20)
+**Progress:** Phase 0 ✅ · Phase 1 ✅ · Phase 2 ✅ · Phase 3 ✅ (all 2026-12-20)
 
 > ### ⏰ Before an interview
 > *(Filled in at deploy: wake the Render site, check the EC2 API's `/healthz`, log in once as the demo owner, keep a second window ready as the demo editor.)*
@@ -109,9 +109,89 @@ Swagger UI at `/api-docs` (spec at `/api-docs.json`), hand-written; a test fails
 | certbot (used) | The one approved exception (B-Q3) | Needed for HTTPS on EC2 with a free sslip.io hostname |
 
 ## 7. DSA in the project
-*(Phase 3: for each algorithm: problem, why this algorithm, worked example, time/space complexity, what it doesn't guarantee, how it's tested. Route optimiser: sparse graph + Dijkstra + greedy + 2-opt, TSP is NP-hard. Settle-up: at most n−1 payments, minimum is NP-hard.)*
+All four are pure functions in `server/src/lib/` (no Express, no database), written **tests first**, with property tests on random inputs. Measured on a MacBook (Node 24).
 
-Used so far: **hashing** for tokens (SHA-256 of a 32-byte random token: a stable lookup key, unlike bcrypt's salted hashes; a slow hash adds nothing when the input has 256 bits of randomness) and a **Map with insertion order** in the attempt limiter (evicts the oldest key first when full: O(1) per operation).
+### 7.1 Route optimiser: graph + Dijkstra + greedy + 2-opt/Or-opt (`lib/route-optimizer.js`)
+**Problem.** Order a day's places (n ≤ 25) so the total travel distance is short, keeping the first place (the hotel) first and optionally a chosen place last.
+
+**Why this algorithm.**
+- *The honest correction (B5):* with straight-line distances every pair is connected, and the direct edge is always shortest, so Dijkstra on a complete graph is pointless. Instead the graph is **sparse**: each place links to its **k = 4 nearest** neighbours, plus the edges of a **minimum spanning tree (Prim)**, which guarantees the graph is connected. That models "you move between nearby places", a stand-in for a street network; with real road data the same code would run on road segments.
+- **Dijkstra** from every place (binary heap, lazy deletion) gives the all-pairs travel distances.
+- Ordering is the **travelling-salesman problem (open path)**: NP-hard, no known fast exact algorithm. So three starting orders are each improved by local search and the shortest wins: **nearest-neighbour greedy**, **Prim's MST pre-order tour** (a classic 2-approximation, from the course's MST topic) and **the user's own order**. Local search alternates **2-opt** (reverse a stretch if that shortens the route) and **Or-opt** (move a run of 1–3 stops elsewhere). Because the user's order is a candidate and local search never lengthens a route, **the result is never longer than what the user had**; ties keep the user's order.
+
+**Worked example (a unit test).** Square corners visited zig-zag: A(0,0) → C(10,10) → B(0,10) → D(10,0) = 14.1 + 10 + 14.1 = 38.3. 2-opt tries reversing [C, B]: it removes A–C (14.1) and B–D (14.1) and adds A–B (10) and C–D (10), so 28.3 becomes 20. New route A → B → C → D = 30, the optimum.
+
+**Complexity** (n places, k = 4, E ≤ nk + n − 1 edges):
+| Step | Time | Space |
+|---|---|---|
+| Neighbour lists + Prim (array version, dense) | O(n² log n) + O(n²) | O(n²) distance matrix |
+| Dijkstra from every node | O(n (n + E) log n) | O(n + E) per run |
+| Nearest neighbour | O(n²) | O(n) |
+| 2-opt pass / Or-opt pass | O(n²) / O(n³) (route length recomputed) | O(n) |
+Measured: **25 places in ~4 ms**.
+
+**What it doesn't guarantee.** Not the optimum. Measured against brute force (all 7! = 5 040 orders) on 200 random 8-place days: **optimal in 193/200, mean 0.14 % longer, worst 8.3 % longer**. With 2-opt alone the worst was 16.6 %; adding Or-opt fixed most of it (§10). Places without coordinates are reported (`unplaced`) and kept at the end, never guessed.
+
+**Tests** (`tests/unit/route-optimizer.test.js`): Dijkstra worked example (path via a middle node beats a direct edge of 5); graph symmetric and connected; all-pairs distances symmetric and obey the triangle inequality; Prim gives n − 1 edges; on 25 random days every place appears once, start and end are kept, never longer than the original; within 15 % of brute force on 30 days; MST tour between optimum and 2 × optimum; empty/1/2-place days.
+
+### 7.2 Day scheduler: min-heap priority queue (`lib/scheduler.js`)
+**Problem.** Fit a day's places into a time window (default 09:00–21:00): each has a duration, priority (1 must see, 2, 3 if there's time), optional opening hours and an optional booked time; travel time between places counts.
+
+**Why this algorithm.** A **min-heap keyed by (earliest feasible start, priority, closing time)**: at each step, the place that can start soonest goes next. Ties go to higher priority, then to whatever closes sooner. Earliest start already includes travel from where you are, so nearby places come first naturally.
+1. Bookings first, exactly at their time; one that overlaps an earlier booking (travel included) → `fixed-conflict`.
+2. Greedy fill: for every remaining place, start = max(now + travel, opening time); it must end before it closes, before the day ends and before the next booking (with travel to it). Feasible ones go in the heap; pop the top, place it, advance the clock, rebuild (keys depend on time and position).
+3. Rescue: a must-see that didn't fit for lack of time tries again with optional places dropped one at a time (priority 3 first, latest first). Dropped places are reported as `made-room`.
+Times are minutes since midnight in local time (no time-zone library needed).
+
+**Worked example (a unit test).** Window 09:00–12:00. Optional café, 2 h, no hours; must-see museum, 2 h, open 10:00–12:00. Heap at 09:00: café could start 09:00, museum 10:00, so the café goes first (ends 11:00), and the museum (11:00–13:00) no longer fits. Rescue drops the café; the museum then runs 10:00–12:00. Result: museum scheduled, café `made-room`.
+
+**Complexity.** Each of n steps rebuilds a heap of ≤ n candidates: O(n² log n) per run. Rescue reruns at most n times per missing must-see: worst O(n⁴ log n), with n ≤ 25 still well under a millisecond. Space O(n).
+
+**What it doesn't guarantee.** Scheduling with time windows is NP-hard in general, so a cleverer order can sometimes fit one more place. It **never produces an invalid plan**: no overlaps, opening hours kept, bookings exact, every place either scheduled or given a reason (`closed`, `no-time`, `fixed-conflict`, `made-room`).
+
+**Tests** (`tests/unit/scheduler.test.js`): opening hours, bookings, reasons, rescue, booking conflict, travel added, and a **property test on 200 random days** that checks every invariant above.
+
+### 7.3 Place search: hashing + binary search (`lib/place-search.js`)
+**Problem.** As-you-type search over the dataset, ignoring accents and case ("sacre" → Sacré-Cœur), matching any word of a name, by city and category.
+
+**Why these structures.**
+- **Hashing:** `Map(token → Set(ids))` and `Map(category → Set(ids))`, so whole-word and category lookups are O(1).
+- **Binary search:** a sorted array of every distinct token, and a sorted array of full names. All tokens starting with "tow" sit next to each other, so `lowerBound` finds the first in O(log T) and a short scan collects the rest. That gives prefix search without scanning every place.
+- **Multi-word = AND:** sets are intersected by iterating the smaller and looking up in the larger.
+- **Ranking:** whole name starts with the query (3) > a word starts with it (2) > category only (1), then alphabetical.
+
+**Worked example.** "tower": binary search lands on `tower` in the token list, collecting Tower Bridge, Tower of London, Tokyo Tower and Eiffel Tower. The name-prefix search marks Tower Bridge and Tower of London as score 3. Result: Tower Bridge, Tower of London, then Eiffel Tower and Tokyo Tower.
+
+**Complexity.** Build O(N·w log N) (bulk: fill maps, sort once). Query O(q·(log T + m)) for q words and m matching tokens, plus sorting the r results O(r log r). Space O(N·w). Adding one place later: binary search + splice O(N).
+
+| Benchmark (`npm run bench:search`) | Build | Per query (index) | Per query (linear scan) | Speed-up |
+|---|---|---|---|---|
+| 200 real places | 1.3 ms | 6 µs | 91 µs | 15× |
+| 50 000 synthetic | 152 ms | 1.2 ms | 27 ms | 23× |
+
+**What it doesn't guarantee.** No typo tolerance ("eifel" finds nothing): that would need edit distance or n-grams. A prefix like "a" matches many tokens, so its cost grows with the matches.
+
+**Tests:** normalisation, `lowerBound` edge cases, ranking, AND, city/category, **agreement with a linear scan** on prefixes of 60 names, incremental `add`, empty and punctuation-only queries.
+
+### 7.4 Settle-up: two max-heaps (`lib/settle-up.js`)
+**Problem.** Given each member's net balance in integer minor units (positive = owed money, negative = owes; sum zero), list payments that bring everyone to zero.
+
+**Why this algorithm.** Greedy with a **max-heap of creditors** and a **max-heap of debtors** (the min-heap with a flipped comparator, ties by id for determinism). Pop the biggest of each; the debtor pays `min(owed, due)`; whoever still has a balance goes back. Each payment zeroes at least one person, so **at most n − 1 payments**.
+
+**Worked example.** Asha paid ₹900 for four, so the balances are Asha +675, Ben −225, Cai −225, Dev −225. Asha is the top creditor and pairs with each debtor in turn (ties broken by name): Ben → Asha 225, Cai → Asha 225, Dev → Asha 225. Three payments, which is n − 1.
+
+**Complexity.** O(n log n) time (each payment is O(log n) heap work, ≤ n − 1 payments), O(n) space.
+
+**What it doesn't guarantee (the honest correction, B8).** Not the minimum number of payments. The minimum means splitting people into as many zero-sum groups as possible (subset-sum), which is NP-hard. Greedy gives "few", not "fewest". All amounts stay whole numbers (no rounding).
+
+**Tests:** worked example; largest matched first; invalid input (non-integers, non-zero sum); **property test on 300 random groups**: every balance reaches zero, ≤ n − 1 payments, all positive integers, nobody pays themselves; determinism regardless of input order.
+
+### Also used
+- **Hashing** for tokens: SHA-256 of 32 random bytes (§5).
+- **Map** with insertion order in the login limiter: evicts the oldest key first.
+- **Map(userId → role)** per request for O(1) permission checks.
+- **Grouping by Map** when building a trip view: places grouped by day in O(n).
+- **Fractional positions** (midpoints, renumbering when precision runs out).
 
 ## 8. Security, testing and deployment
 **Security (Phase 1):** bcrypt (cost 12; 4 in tests), dummy-hash comparison so unknown emails take as long as wrong passwords; login lockout; every text field `isString()` first (no `{ "$gt": "" }` NoSQL injection); `matchedData` only (no mass assignment); pinned JWT algorithm (a `none` token is refused, tested); secrets redacted from every log line; strict API CSP (`default-src 'none'`); 100 kB JSON limit; CORS allow-list.
@@ -129,6 +209,8 @@ Used so far: **hashing** for tokens (SHA-256 of a 32-byte random token: a stable
 ## 10. Challenges and fixes
 | # | Problem | Cause | Fix |
 |---|---|---|---|
+| 4 | Building the search index for 50 000 places took 1.4 s | Each `add()` spliced into the sorted arrays: O(n) shifting per insert, O(n²) in total | Bulk build: fill the hash maps, then sort each array once (O(n log n)): 152 ms. `add()` keeps the splice for one-off inserts |
+| 3 | Route optimiser up to 16.6 % longer than optimal (test target 15 %) | 2-opt can only reverse stretches; it gets stuck when one stop is simply in the wrong place | Added Or-opt (move a run of 1–3 stops), alternated with 2-opt: worst 8.3 %, optimal in 193/200 random days. The test wasn't loosened |
 | 2 | The catalogue sync logged "200 updated" on every start-up, even with no change | Mongoose's `timestamps` adds `updatedAt` to every upsert, so MongoDB really did modify every row | `timestamps: false` on those bulk updates; the log now says `updated: 0` unless the dataset changed |
 | 1 | Transactions can't run on the local MongoDB (`NoReplicationEnabled`) | Homebrew installs MongoDB as a standalone server; transactions need the replica-set oplog | Converted it once into a one-member replica set (`replSetName: rs0`, `rs.initiate()`); URIs add `?replicaSet=rs0`; start-up check explains the fix if it's missing. Projects 4–5 still connect unchanged |
 
@@ -163,4 +245,22 @@ Rated 1 (recall) to 5 (design under constraints).
 | 24 | Why copy catalogue fields into the trip's place instead of referencing them? | 3 | Each trip can override duration/cost; typed-in places have no catalogue entry; the link is kept in `catalogPlace` |
 | 25 | Why is creating a trip a transaction? | 3 | Trip and its days are two collections; a crash between them would leave a trip with no days (a broken itinerary) |
 | 26 | Why integer minor units for money? | 2 | Floats can't represent 0.1 exactly; sums drift and balances never quite reach zero. Integers are exact up to 2^53 |
+| 28 | Why not run Dijkstra on the complete graph of places? | 3 | With straight-line weights the direct edge is always shortest; Dijkstra would return the edge itself. A sparse k-nearest graph (+ MST for connectivity) makes paths meaningful |
+| 29 | Why add the MST edges to the k-nearest graph? | 4 | k-nearest can leave clusters disconnected (two neighbourhoods far apart); Prim's MST connects everything with the shortest possible extra edges |
+| 30 | Is your route the shortest possible? | 3 | No: it's the open-path TSP, NP-hard. Heuristics + local search; measured optimal in 193/200 random 8-stop days, worst 8.3 %, never worse than the user's order |
+| 31 | What do 2-opt and Or-opt do, and why both? | 4 | 2-opt reverses a segment when that removes two crossing edges; Or-opt relocates 1–3 stops. Each escapes local minima the other gets stuck in |
+| 32 | Why is the MST tour a 2-approximation? | 5 | The optimal tour minus one edge is a spanning tree, so MST ≤ OPT; walking the tree uses each edge twice (2·MST), and shortcuts never lengthen it under the triangle inequality |
+| 33 | Dijkstra's complexity with a binary heap, and why lazy deletion? | 3 | O((V+E) log V). JS has no decrease-key, so push a new entry and skip stale ones when popped; at most E extra entries |
+| 34 | Why a min-heap in the scheduler and what's the key? | 3 | Pick the place that can start soonest (travel and opening time included), ties by priority, then closing time. O(log n) pops |
+| 35 | How does the scheduler protect must-see places? | 4 | Rescue pass: drop optional places (lowest priority, latest first) one at a time and rerun until the must-see fits; dropped ones are reported as made-room |
+| 36 | How do you test a scheduler whose output is hard to predict? | 4 | Property tests: on 200 random days check invariants (no overlap, travel included, hours kept, bookings exact, every place scheduled or explained) instead of exact outputs |
+| 37 | Why times as minutes since midnight? | 2 | Only same-day comparisons and additions are needed, in local time; an integer is exact and simple, no time zones |
+| 38 | How does prefix search work with binary search? | 3 | Tokens sorted; all with prefix p are contiguous; lowerBound(p) finds the first in O(log T), scan while startsWith(p) |
+| 39 | Why both a hash map and sorted arrays? | 3 | Hash: O(1) exact token and category lookups. Sorted: prefixes and ranges, which a hash can't do |
+| 40 | How did you handle accents ("sacre" → Sacré-Cœur)? | 2 | NFD normalisation splits letters from accents, strip the combining marks, spell out ligatures (œ → oe), lowercase, punctuation → spaces |
+| 41 | Your index build was slow at 50 000 places: why, and the fix? | 4 | Inserting into sorted arrays with splice is O(n) each → O(n²). Bulk build: maps first, sort once, O(n log n): 1.4 s → 152 ms |
+| 42 | How much faster is the index than a linear scan, and how did you measure? | 3 | 15× on 200 places, 23× on 50 000 (`npm run bench:search`, warm-up then 200 runs, hrtime) |
+| 43 | Settle-up: why heaps, and is it minimal? | 4 | Always pair the biggest debtor with the biggest creditor: ≤ n − 1 payments in O(n log n). The minimum is NP-hard (zero-sum subset partition), so "few", not "fewest" |
+| 44 | How do you make the settle-up deterministic? | 2 | Ties in the heap comparator broken by member id, so the same balances always give the same payments |
+| 45 | Why does the server recompute the route when an editor applies it? | 2 | The server is the source of truth: a client could send any order (or a malicious one); recomputing costs ~4 ms |
 | 27 | How does the catalogue reach production without running the seed? | 3 | Idempotent upsert of the JSON dataset at start-up keyed by (city, name); the wiping seed never runs against Atlas without `--remote` and typing the name |

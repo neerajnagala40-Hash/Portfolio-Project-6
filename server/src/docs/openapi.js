@@ -89,6 +89,18 @@ const schemas = {
   Place: { allOf: [ref('PlaceFields'), obj({ id, trip: id, day: id, position: { type: 'number' }, catalogPlace: { ...id, nullable: true }, createdBy: id, version: { type: 'integer' }, createdAt: date, updatedAt: date })] },
   Reordered: { type: 'array', nullable: true, items: obj({ id, position: { type: 'number' } }), description: 'Set when the whole day was renumbered: every place\'s new position' },
   CatalogPlace: obj({ id, name: { type: 'string' }, city: { type: 'string' }, country: { type: 'string' }, category: { type: 'string', enum: CATEGORIES }, location: ref('Location'), durationMinutes: { type: 'integer' }, openingHours: { ...ref('Hours'), nullable: true }, costMinor: minor, currency: { type: 'string', enum: CURRENCY_CODES } }),
+  Route: obj({
+    order: { type: 'array', items: id, description: 'Places with coordinates, in the suggested order' },
+    unplaced: { type: 'array', items: id, description: 'Places without coordinates (kept at the end)' },
+    distanceMeters: { type: 'integer' }, originalDistanceMeters: { type: 'integer' }, savedMeters: { type: 'integer' },
+    legsMeters: { type: 'array', items: { type: 'integer' } }, method: { type: 'string', example: 'nearest neighbour + 2-opt/Or-opt' }, changed: { type: 'boolean' }
+  }),
+  Schedule: obj({
+    dayStart: clock, dayEnd: clock,
+    items: { type: 'array', items: obj({ placeId: id, name: { type: 'string' }, start: clock, end: clock, travelMinutes: { type: 'integer' }, fixed: { type: 'boolean' } }) },
+    unscheduled: { type: 'array', items: obj({ placeId: id, name: { type: 'string' }, reason: { type: 'string', enum: ['closed', 'no-time', 'fixed-conflict', 'made-room'] } }) },
+    totals: obj({ visitMinutes: { type: 'integer' }, travelMinutes: { type: 'integer' }, freeMinutes: { type: 'integer' } })
+  }),
   PageMeta: obj({ page: { type: 'integer' }, limit: { type: 'integer' }, total: { type: 'integer' }, pages: { type: 'integer' } })
 };
 
@@ -130,6 +142,11 @@ const paths = {
     delete: op('Trips', 'Delete a trip with everything in it (owner)', { params: [P.tripId], ok: 204, errors: [403, 404], description: 'One transaction: all or nothing.' })
   },
   '/days/{dayId}': { patch: op('Itinerary', 'Edit a day\'s title, notes and time window', { params: [P.dayId], okSchema: obj({ day: ref('Day') }), body: obj({ title: { type: 'string' }, notes: { type: 'string' }, startTime: clock, endTime: clock }), errors: [403, 404] }) },
+  '/days/{dayId}/route': {
+    get: op('Planning', 'Preview the shortest order for a day (nothing is saved)', { params: [P.dayId, { name: 'startPlaceId', in: 'query', schema: id }, { name: 'endPlaceId', in: 'query', schema: id }], okSchema: obj({ route: ref('Route') }), errors: [404], description: 'Sparse k-nearest graph + Prim MST (connected), Dijkstra from every place, then nearest neighbour / MST tour / your order, each improved with 2-opt and Or-opt. Never longer than your order. The first place stays first unless startPlaceId is given.' }),
+    post: op('Planning', 'Apply the shortest order (owner, editor)', { params: [P.dayId], body: obj({ startPlaceId: id, endPlaceId: id }), okSchema: obj({ route: ref('Route'), positions: { ...ref('Reordered') } }), errors: [403, 404], description: 'The order is computed again on the server; the client cannot send one.' })
+  },
+  '/days/{dayId}/schedule': { get: op('Planning', 'Fit the day into time slots by priority and opening hours', { params: [P.dayId], okSchema: obj({ schedule: ref('Schedule') }), errors: [404], description: 'Bookings first, then a min-heap by (earliest feasible start, priority, closing time); must-sees may push out optional places (made-room).' }) },
   '/days/{dayId}/places': { post: op('Itinerary', 'Add a place to a day (typed in, or from the catalogue)', { params: [P.dayId], ok: 201, okSchema: obj({ place: ref('Place'), reordered: ref('Reordered') }), body: { allOf: [ref('PlaceFields'), obj({ catalogPlaceId: id, index })] }, errors: [403, 404, 409], description: `Name is required unless catalogPlaceId is given (its fields are copied, and anything sent overrides them). At most ${LIMITS.placesPerDay} places a day.` }) },
   '/places/{placeId}': {
     patch: op('Itinerary', 'Edit a place', { params: [P.placeId], okSchema: obj({ place: ref('Place') }), body: { allOf: [ref('PlaceFields'), obj({ version: { type: 'integer', description: 'Optional: refuse (409) if the place changed since this version' } })] }, errors: [403, 404, 409], description: 'A 409 carries details.current: the latest place.' }),
@@ -137,6 +154,7 @@ const paths = {
   },
   '/places/{placeId}/move': { post: op('Itinerary', 'Move a place within its day or to another day of the trip', { params: [P.placeId], okSchema: obj({ place: ref('Place'), from: id, reordered: ref('Reordered') }), body: obj({ dayId: id, index }, ['index']), errors: [403, 404, 409], description: 'Usually writes one document (fractional position).' }) },
   '/catalog/cities': { get: op('Catalogue', 'Cities in the places dataset', { okSchema: obj({ cities: { type: 'array', items: obj({ city: { type: 'string' }, country: { type: 'string' }, places: { type: 'integer' }, center: ref('Location') }) } }) }) },
+  '/catalog/search': { get: op('Catalogue', 'Search places by name prefix, word or category', { params: [{ name: 'q', in: 'query', required: true, schema: { type: 'string', maxLength: 100 } }, { name: 'city', in: 'query', schema: { type: 'string' } }, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } }], okSchema: obj({ places: { type: 'array', items: { allOf: [ref('CatalogPlace'), obj({ score: { type: 'integer', description: '3 name prefix, 2 word prefix, 1 category' } })] } }, meta: obj({ query: { type: 'string' }, count: { type: 'integer' }, searchedPlaces: { type: 'integer' }, microseconds: { type: 'integer' } }) }), errors: [400], description: 'In-memory index: Map(token → ids) + binary search over sorted tokens and names. Accents and case are ignored.' }) },
   '/catalog/places': { get: op('Catalogue', 'Browse the places dataset', { params: [{ name: 'city', in: 'query', schema: { type: 'string' } }, { name: 'category', in: 'query', schema: { type: 'string', enum: CATEGORIES } }, { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1 } }, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } }], okSchema: obj({ places: { type: 'array', items: ref('CatalogPlace') }, meta: ref('PageMeta') }), errors: [400] }) },
   '/catalog/places/{catalogPlaceId}': { get: op('Catalogue', 'One catalogue entry', { params: [P.catalogPlaceId], okSchema: obj({ place: ref('CatalogPlace') }), errors: [404] }) },
   '/users/{userId}/avatar': {
@@ -158,7 +176,7 @@ export function buildOpenApiSpec() {
         + 'Errors always look like `{ "error": { "code", "message", "details?" } }`. Money is always an integer in minor units (paise, cents).'
     },
     servers: [{ url: `${config.appUrl}/api` }],
-    tags: ['Auth', 'Profile', 'Trips', 'Itinerary', 'Catalogue', 'Meta'].map(function tag(name) { return { name }; }),
+    tags: ['Auth', 'Profile', 'Trips', 'Itinerary', 'Planning', 'Catalogue', 'Meta'].map(function tag(name) { return { name }; }),
     components: {
       securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
       schemas

@@ -17,7 +17,8 @@
     "test": "NODE_ENV=test node --test --test-concurrency=1 \"tests/**/*.test.js\"",
     "test:unit": "NODE_ENV=test node --test \"tests/unit/**/*.test.js\"",
     "test:integration": "NODE_ENV=test node --test --test-concurrency=1 \"tests/integration/**/*.test.js\"",
-    "seed": "node scripts/seed.js"
+    "seed": "node scripts/seed.js",
+    "bench:search": "node scripts/bench-search.js"
   },
   "nodemonConfig": {
     "watch": [

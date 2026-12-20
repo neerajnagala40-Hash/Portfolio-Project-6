@@ -101,3 +101,17 @@ export const catalogListRules = [
 ];
 
 export const catalogIdRules = [param('catalogPlaceId').isMongoId().withMessage('Not found')];
+
+function optionalId(location, field) {
+  return location(field).optional().isString().bail().isMongoId().withMessage(`${field} is not a valid id`);
+}
+
+export const previewRouteRules = [idParam('dayId'), optionalId(query, 'startPlaceId'), optionalId(query, 'endPlaceId')];
+export const applyRouteRules = [idParam('dayId'), optionalId(body, 'startPlaceId'), optionalId(body, 'endPlaceId')];
+export const dayIdRules = [idParam('dayId')];
+
+export const searchRules = [
+  query('q').isString().withMessage('Type something to search for').bail().trim().isLength({ min: 1, max: 100 }).withMessage('Search text must be 1–100 characters'),
+  query('city').optional().isString().bail().trim().isLength({ min: 1, max: 60 }),
+  query('limit').optional().isInt({ min: 1, max: 50 }).withMessage('limit must be 1–50').toInt()
+];
