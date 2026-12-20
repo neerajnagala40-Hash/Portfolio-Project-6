@@ -1,0 +1,76 @@
+# TripWeave: Progress
+
+**Current status:** Phase 1 (server foundation) ✅ done 2026-12-20; local replica set `rs0` set up. **Next:** Phase 2 (trips, days, places, roles, fractional ordering, places dataset + seed), then Phases 3–8 without stopping (owner: "complete all phases from start to end, go ahead with the best settings"). Stop only for the owner's review before pushing, and AWS/Atlas/Render accounts at Phase 8.
+
+---
+
+## Phase checklist
+
+| Phase | What | Status | Date |
+|---|---|---|---|
+| 0 | Planning: course check, differences from P1–5, decisions, docs | ✅ Done | 2026-12-20 |
+| 1 | Server foundation: config (replica-set check), errors, logging, auth (access + refresh), profiles + avatar (GridFS), Swagger skeleton | ✅ Done (43 tests) | 2026-12-20 |
+| 2 | Trips, days, places, roles, fractional ordering, places dataset + seed | ⏳ | |
+| 3 | Algorithms, tests first: route optimiser, scheduler, search index, settle-up + endpoints | ⏳ | |
+| 4 | Client foundation: Vite, router, auth, Redux, trips, itinerary UI, search | ⏳ | |
+| 5 | Collaboration: invites (transaction), Socket.io rooms, live editing, presence, activity | ⏳ | |
+| 6 | Expenses with splits (transactions), balances, settle-up UI, reminders job, share link | ⏳ | |
+| 7 | Polish: optimistic UI, performance, accessibility, Gulp, CSP, Postman, `/ops`, README draft | ⏳ | |
+| 8 | Deploy: EC2 + Nginx + PM2 + HTTPS, Atlas, Render site, live checks, Lighthouse, `v1-live` | ⏳ | |
+
+(The phase list is the recommendation in PROJECT_SPEC Part B §4; B-Q1 confirms it.)
+
+---
+
+## Open questions for the owner
+None. All answered on 2026-12-20 (see the decisions table).
+
+## Waiting for the owner
+Nothing until the review before pushing (after Phase 7) and the AWS account at Phase 8.
+
+## Local setup done
+- **Local MongoDB is a replica set** (2026-12-20, B2): `replication.replSetName: rs0` added to `/opt/homebrew/etc/mongod.conf` (backup: `mongod.conf.bak-before-rs0`), service restarted, `rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] })`. Node is PRIMARY. Projects 4–5 connect unchanged.
+
+## Decisions made (and who decided)
+
+| Topic | Decision | Who / when |
+|---|---|---|
+| Procedure | Same as Projects 1–5: planning docs first, then build phases autonomously, owner reviews before anything is pushed | Owner, 2026-12-20 |
+| Where planning was done | In the Project 5 session; building starts once the owner opens this folder in a new session | Owner, 2026-12-20 |
+| Push policy | Build and commit locally; owner reviews; then public repo `Portfolio-Project-6`, push, deploy, `v1-live` | Owner (carried from P4–5), 2026-12-20 |
+| B-Q2 AWS cost | AWS Free plan for EC2 at Phase 8; the API also runs on a Render free web service, and the site switches to it when the Free plan ends (~6 months); EC2 setup documented in `deploy/` and the guide | Owner, 2026-12-20 |
+| B-Q1 Phases | 8 build phases (PROJECT_SPEC Part B §4) | Owner ("best settings"), 2026-12-20 |
+| B-Q3 HTTPS | Free sslip.io hostname + Let's Encrypt certificate via certbot (Nginx plugin, auto-renew): the one tool outside the course, approved | Owner ("best settings"), 2026-12-20 |
+| B-Q4 Reuse | Reuse Project 5's proven parts, adapted and credited in the guide | Owner, 2026-12-20 |
+| B-Q5 Course extras | Yes: all of PROJECT_SPEC Part B §3 | Owner (confirmed explicitly), 2026-12-20 |
+| Autonomy | Build all 8 phases from start to end without stopping, choosing the best settings; owner reviews before any push | Owner, 2026-12-20 |
+| Phase 1 details | `/auth/me` dropped in favour of `/api/me` (profile router owns it); avatar GET is public with a versioned URL (`?v=updatedAt`, 1-year immutable cache); changing the password revokes every session and signs this browser in again; production `trust proxy` defaults to 1 (Nginx), 3 on the Render fallback | Claude (delegated), 2026-12-20 |
+| Everything else | Proposals B1–B18 in PROJECT_SPEC Part B §2, adopted unless the owner objects | Claude (delegated), 2026-12-20 |
+
+---
+
+## Facts checked during planning (2026-12-20)
+- **Course alignment: the brief fits the course.** Every tool it names is in `../Coding Ninjas - What I Learned.pdf`, including the less common ones: AWS EC2 (Ubuntu, SSH), Nginx, PM2 (§6), replica sets & Atlas (§5), Gulp with gulp-imagemin (§3), Dijkstra, heaps/priority queues, hashing, binary search, graphs (§7). Its "not used" list (Redis, Docker, microservices, Python web framework) matches the course's "mentioned but not practised" list (Flask, Django, Redis, microservices). The DSA was learned in Python; writing it in JavaScript is the brief's own choice.
+- **Five corrections to the brief** (details in PROJECT_SPEC Part B):
+  1. HTTPS on EC2 needs a hostname and a certificate tool (certbot): the only thing outside the course (B-Q3).
+  2. Transactions need a replica set **locally too**: the local MongoDB is standalone (B2).
+  3. Dijkstra on straight-line distances between every pair is pointless (the direct edge is always shortest): use a sparse k-nearest-neighbour graph, then greedy + 2-opt; the exact optimum is NP-hard (B5).
+  4. Settle-up with heaps gives **at most n−1** payments, not the guaranteed minimum (NP-hard): the guide must say so (B8).
+  5. Socket.io without Redis can't span several PM2 processes: PM2 runs **one** instance (B14).
+- **What's new compared with P1–5:**
+  - P1 Wanderlust (HTML/CSS/Bootstrap + Gulp), P2 Ledgerly (plain JS), P3 MealMap (React + Firestore), P4 HireHub (Express MVC + REST, backend only), P5 TaskSync (MERN, real time, all on Render).
+  - New in P6: **your own Linux server** (EC2, SSH, Nginx, PM2, HTTPS, firewall, updates: no Render to do it for you); **database transactions** on a replica set; **four real algorithms** with complexity analysis (graph + Dijkstra, heap scheduler with time windows, hash + binary-search index, debt settlement); **money** (integer amounts, splits, rounding, balances); **public read-only sharing**; a server that **never sleeps** (reliable timers, but you're on call for it); two hosting providers wired together.
+  - Reused, not new: auth with refresh cookies, roles, invites, Socket.io rooms and presence, Redux socket middleware (P5); Gulp images (P1); GridFS, Swagger, Postman, seed script (P4–5).
+- **Accounts:** GitHub, Atlas (P4 cluster `hirehub`, AWS Mumbai; TripWeave gets its own database `tripweave` and its own least-privilege user), Brevo (verified sender), Render: all exist. **AWS: new**, needed only for Phase 8.
+- **Local tools (2026-12-20):** Node 24.16, MongoDB 7.0 (Homebrew, standalone for now), mongosh, Chrome with the Claude extension.
+
+## How to resume
+1. Open `Portfolio Project 6` in Claude Code (a new session).
+2. Claude reads this file and PROJECT_SPEC.md (CLAUDE.md tells it to).
+3. (Questions already answered.)
+4. Claude guides the one-time local replica-set setup.
+5. Say "start the build": Claude runs Phases 1–8, committing after each, explaining each in plain words, and stops only for the owner's review before pushing and for AWS at Phase 8.
+
+## Session log
+- **2026-12-20 (build session 1):** set up the local replica set `rs0`; Phase 1 built: config with replica-set start-up check, errors, Winston logger, auth (access JWT + rotating refresh cookie with reuse detection, adapted from P5), profile (name, password change), avatars in GridFS (magic-byte check, 1 MB), transaction helper with rollback tests, Swagger skeleton with routes ↔ spec test. 43 tests pass.
+- **2026-12-20 (planning, from the Project 5 session):** owner shared the brief. Claude compared it with Projects 1–5, checked it against the course PDF (aligned; certbot the only outside tool), flagged 5 corrections (HTTPS, local replica set, Dijkstra on a complete graph, settle-up "minimum", one PM2 process), recommended 8 phases, and (owner asked for $0) a free AWS plan with a Render fallback for the API, and wrote CLAUDE.md, PROJECT_SPEC.md, PROGRESS.md, README.md and the INTERVIEW_GUIDE.md skeleton. 5 questions left for the owner. Later the same day the owner answered all 5: 8 phases, AWS Free plan + Render fallback ($0), sslip.io + certbot, reuse P5's parts, course extras yes; and asked for all phases to be built start to end with the best settings.

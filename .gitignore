@@ -1,0 +1,10 @@
+# Anchored where possible (lesson from Project 3); node_modules in either app.
+node_modules/
+/server/logs/
+/screenshots/
+/coverage/
+/client/dist/
+.env
+.env.*
+!.env.example
+.DS_Store
