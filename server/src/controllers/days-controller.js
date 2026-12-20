@@ -3,6 +3,7 @@ import { Day } from '../models/day.js';
 import { Place } from '../models/place.js';
 import { validData } from '../validators/common.js';
 import { presentDay } from '../services/trip-view.js';
+import { announce } from '../services/trip-events.js';
 import { toMinutes } from '../lib/clock-times.js';
 import { ValidationFailedError } from '../errors/app-error.js';
 
@@ -20,5 +21,8 @@ export async function update(req, res) {
 
   const updated = await Day.findOneAndUpdate({ _id: day._id }, { $set: set, $inc: { version: 1 } }, { returnDocument: 'after', runValidators: true });
   const places = await Place.find({ day: day._id }).lean();
-  res.json({ day: presentDay(updated, places) });
+  const presented = presentDay(updated, places);
+  const { places: omitted, ...dayOnly } = presented;
+  announce(req, 'day.updated', { payload: { day: dayOnly }, activity: { summary: `${req.user.name} updated ${updated.date}`, data: { dayId: String(day._id) } } });
+  res.json({ day: presented });
 }

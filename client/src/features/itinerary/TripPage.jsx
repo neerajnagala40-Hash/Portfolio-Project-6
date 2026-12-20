@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import styled from 'styled-components';
 import { Page, PageHeader, Badge, Row } from '../../components/Layout.jsx';
@@ -7,7 +7,6 @@ import Button from '../../components/Button.jsx';
 import Alert from '../../components/Alert.jsx';
 import Spinner from '../../components/Spinner.jsx';
 import Dialog from '../../components/Dialog.jsx';
-import Avatar from '../../components/Avatar.jsx';
 import useConfirm from '../../components/useConfirm.jsx';
 import DayCard from './DayCard.jsx';
 import PlaceDialog from './PlaceDialog.jsx';
@@ -16,6 +15,12 @@ import RouteDialog from './RouteDialog.jsx';
 import ScheduleDialog from './ScheduleDialog.jsx';
 import SearchPanel from './SearchPanel.jsx';
 import TripForm from '../trips/TripForm.jsx';
+import PresenceBar from '../collab/PresenceBar.jsx';
+import MembersPanel from '../collab/MembersPanel.jsx';
+import ActivityPanel from '../collab/ActivityPanel.jsx';
+import { selectPresence } from '../collab/collabSlice.js';
+import { selectCurrentUser } from '../auth/authSlice.js';
+import { dayFocused } from '../../app/socketMiddleware.js';
 import {
   fetchTrip, updateTrip, movePlace, removePlace, placeMovedLocally, tripClosed,
   selectItinerary, selectDays, selectPlacesByDay
@@ -43,17 +48,6 @@ const Days = styled.div`
   @media (min-width: 768px) { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
 `;
 
-const Members = styled.section`
-  background: ${function surface(p) { return p.theme.colors.surface; }};
-  border: 1px solid ${function border(p) { return p.theme.colors.borderSubtle; }};
-  border-radius: 12px;
-  padding: 16px;
-  h2 { font-size: 18px; }
-  ul { list-style: none; padding: 0; margin: 0; }
-  li { display: flex; align-items: center; gap: 8px; padding: 4px 0; }
-  li span.name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-`;
-
 const ROLE_TEXT = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
 
 export default function TripPage() {
@@ -66,6 +60,10 @@ export default function TripPage() {
   const { status, error, trip } = useSelector(selectItinerary);
   const days = useSelector(selectDays);
   const placesByDay = useSelector(selectPlacesByDay);
+  const me = useSelector(selectCurrentUser);
+  const present = useSelector(function presentHere(state) { return selectPresence(state, tripId); });
+  const accessLost = useSelector(function lost(state) { return state.itinerary.accessLost; });
+  const daysRef = useRef(null);
   useDocumentTitle(trip ? trip.title : 'Trip');
 
   const [placeDialog, setPlaceDialog] = useState(null);
@@ -80,7 +78,48 @@ export default function TripPage() {
     return function leave() { dispatch(tripClosed()); };
   }, [dispatch, tripId]);
 
+  // Which day is most visible on screen → presence ("Eli is on day 2").
+  // IntersectionObserver is the browser's own API: no scroll listeners.
+  const dayCount = days.length;
+  useEffect(function watchVisibleDay() {
+    const container = daysRef.current;
+    if (!container || dayCount === 0 || typeof IntersectionObserver === 'undefined') return undefined;
+    const ratios = new Map();
+    let timer = null;
+    const observer = new IntersectionObserver(function seen(entries) {
+      for (const entry of entries) ratios.set(entry.target.dataset.dayId, entry.intersectionRatio);
+      clearTimeout(timer);
+      // Debounced: scrolling past five days sends one update, not five.
+      timer = setTimeout(function report() {
+        let best = null;
+        let bestRatio = 0;
+        for (const [id, ratio] of ratios) if (ratio > bestRatio) { best = id; bestRatio = ratio; }
+        dispatch(dayFocused(best));
+      }, 400);
+    }, { threshold: [0, 0.25, 0.5, 0.75, 1] });
+    for (const section of container.querySelectorAll('[data-day-id]')) observer.observe(section);
+    return function stop() { clearTimeout(timer); observer.disconnect(); };
+  }, [dispatch, dayCount]);
+
+  // dayId → who (other than me) is looking at it.
+  const viewersByDay = useMemo(function group() {
+    const map = new Map();
+    for (const person of present) {
+      if (me && person.id === me.id) continue;
+      for (const dayId of person.days) {
+        if (!map.has(dayId)) map.set(dayId, []);
+        map.get(dayId).push(person);
+      }
+    }
+    return map;
+  }, [present, me]);
+
+  const dayLabels = useMemo(function labels() {
+    return new Map(days.map(function label(day, i) { return [day.id, `Day ${i + 1}`]; }));
+  }, [days]);
+
   const canEdit = Boolean(trip) && hasPermission(trip.permissions, 'itinerary.edit');
+  const canManage = Boolean(trip) && hasPermission(trip.permissions, 'members.manage');
   const canUpdate = Boolean(trip) && hasPermission(trip.permissions, 'trip.update');
   const canDelete = Boolean(trip) && hasPermission(trip.permissions, 'trip.delete');
   const currency = trip ? trip.currency : 'INR';
@@ -176,6 +215,14 @@ export default function TripPage() {
     }
   }
 
+  if (accessLost) {
+    return (
+      <Page>
+        <Alert tone="warning">{accessLost === 'deleted' ? 'This trip was just deleted by its owner.' : 'You are no longer a member of this trip.'}</Alert>
+        <Link to="/trips">Back to your trips</Link>
+      </Page>
+    );
+  }
   if (status === 'error') {
     return <Page><Alert tone="error">{error.status === 404 ? 'This trip doesn’t exist, or you’re not a member of it.' : error.message}</Alert></Page>;
   }
@@ -198,9 +245,10 @@ export default function TripPage() {
           {canDelete && <Button $variant="danger" onClick={handleDeleteTrip}>Delete trip</Button>}
         </Row>
       </PageHeader>
+      <PresenceBar users={present} meId={me ? me.id : null} dayLabels={dayLabels} />
       {!canEdit && <Alert tone="info">You can view this trip. Ask an owner to make you an editor to change it.</Alert>}
       <Layout>
-        <Days>
+        <Days ref={daysRef}>
           {days.map(function day(d, i) {
             return (
               <DayCard
@@ -219,26 +267,15 @@ export default function TripPage() {
                 onShowRoute={setRouteDay}
                 onShowSchedule={setScheduleDay}
                 onEditDay={setEditingDay}
+                viewers={viewersByDay.get(d.id)}
               />
             );
           })}
         </Days>
         <aside>
           <SearchPanel destination={trip.destination} days={dayOptions} canEdit={canEdit} />
-          <Members aria-labelledby="members-heading">
-            <h2 id="members-heading">People</h2>
-            <ul>
-              {trip.members.map(function member(m) {
-                return (
-                  <li key={m.user.id}>
-                    <Avatar name={m.user.name} src={m.user.avatarUrl} size={30} title="" />
-                    <span className="name">{m.user.name}</span>
-                    <Badge>{ROLE_TEXT[m.role]}</Badge>
-                  </li>
-                );
-              })}
-            </ul>
-          </Members>
+          <MembersPanel trip={trip} meId={me ? me.id : null} canManage={canManage} />
+          <ActivityPanel tripId={trip.id} />
         </aside>
       </Layout>
 

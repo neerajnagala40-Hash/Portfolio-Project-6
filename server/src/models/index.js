@@ -5,11 +5,13 @@ import { Trip } from './trip.js';
 import { Day } from './day.js';
 import { Place } from './place.js';
 import { CatalogPlace } from './catalog-place.js';
+import { Invite } from './invite.js';
+import { Activity } from './activity.js';
 
-const models = { User, RefreshToken, Trip, Day, Place, CatalogPlace };
+const models = { User, RefreshToken, Trip, Day, Place, CatalogPlace, Invite, Activity };
 
 export function registerModels() {
   return models;
 }
 
-export { User, RefreshToken, Trip, Day, Place, CatalogPlace };
+export { User, RefreshToken, Trip, Day, Place, CatalogPlace, Invite, Activity };

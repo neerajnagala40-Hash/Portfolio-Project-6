@@ -31,6 +31,8 @@ const P = {
   dayId: pathParam('dayId', 'Day id'),
   placeId: pathParam('placeId', 'Place id'),
   catalogPlaceId: pathParam('catalogPlaceId', 'Catalogue entry id'),
+  inviteId: pathParam('inviteId', 'Invite id'),
+  memberId: pathParam('userId', 'The member\'s user id'),
   clientHeader: { name: 'X-TripWeave-Client', in: 'header', required: true, schema: { type: 'string', enum: ['1'] }, description: 'CSRF guard: required on the routes that read the refresh cookie' }
 };
 
@@ -101,6 +103,12 @@ const schemas = {
     unscheduled: { type: 'array', items: obj({ placeId: id, name: { type: 'string' }, reason: { type: 'string', enum: ['closed', 'no-time', 'fixed-conflict', 'made-room'] } }) },
     totals: obj({ visitMinutes: { type: 'integer' }, travelMinutes: { type: 'integer' }, freeMinutes: { type: 'integer' } })
   }),
+  Invite: obj({
+    id, email: { type: 'string', format: 'email' }, role: { type: 'string', enum: ['owner', 'editor', 'viewer'] }, expiresAt: date, createdAt: date,
+    trip: obj({ id, title: { type: 'string' }, destination: { type: 'string' }, startDate: dateOnly, endDate: dateOnly }),
+    invitedBy: obj({ id, name: { type: 'string' } })
+  }),
+  Activity: obj({ id, trip: id, actor: id, actorName: { type: 'string' }, type: { type: 'string', example: 'place.moved' }, summary: { type: 'string', example: 'Eli moved Louvre Museum to 2027-04-15' }, data: { type: 'object' }, createdAt: date }),
   PageMeta: obj({ page: { type: 'integer' }, limit: { type: 'integer' }, total: { type: 'integer' }, pages: { type: 'integer' } })
 };
 
@@ -108,6 +116,8 @@ const tripBody = obj({
   title: { type: 'string', minLength: 2, maxLength: 80 }, destination: { type: 'string', minLength: 2, maxLength: 80 },
   startDate: dateOnly, endDate: dateOnly, currency: { type: 'string', enum: CURRENCY_CODES }, budgetMinor: minor
 }, ['title', 'destination', 'startDate', 'endDate', 'currency']);
+
+const TOKEN = obj({ token: { type: 'string', pattern: '^[A-Za-z0-9_-]{43}$', description: 'From the link\'s #token=… fragment' } }, ['token']);
 
 const avatarUpload = {
   required: true,
@@ -157,6 +167,21 @@ const paths = {
   '/catalog/search': { get: op('Catalogue', 'Search places by name prefix, word or category', { params: [{ name: 'q', in: 'query', required: true, schema: { type: 'string', maxLength: 100 } }, { name: 'city', in: 'query', schema: { type: 'string' } }, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } }], okSchema: obj({ places: { type: 'array', items: { allOf: [ref('CatalogPlace'), obj({ score: { type: 'integer', description: '3 name prefix, 2 word prefix, 1 category' } })] } }, meta: obj({ query: { type: 'string' }, count: { type: 'integer' }, searchedPlaces: { type: 'integer' }, microseconds: { type: 'integer' } }) }), errors: [400], description: 'In-memory index: Map(token → ids) + binary search over sorted tokens and names. Accents and case are ignored.' }) },
   '/catalog/places': { get: op('Catalogue', 'Browse the places dataset', { params: [{ name: 'city', in: 'query', schema: { type: 'string' } }, { name: 'category', in: 'query', schema: { type: 'string', enum: CATEGORIES } }, { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1 } }, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } }], okSchema: obj({ places: { type: 'array', items: ref('CatalogPlace') }, meta: ref('PageMeta') }), errors: [400] }) },
   '/catalog/places/{catalogPlaceId}': { get: op('Catalogue', 'One catalogue entry', { params: [P.catalogPlaceId], okSchema: obj({ place: ref('CatalogPlace') }), errors: [404] }) },
+  '/trips/{tripId}/invites': {
+    get: op('Members', 'Pending invites of a trip (owner)', { params: [P.tripId], okSchema: obj({ invites: { type: 'array', items: ref('Invite') } }), errors: [403, 404] }),
+    post: op('Members', 'Invite someone by email (owner)', { params: [P.tripId], ok: 201, body: obj({ email: { type: 'string', format: 'email' }, role: { type: 'string', enum: ['owner', 'editor', 'viewer'] } }, ['email', 'role']), okSchema: obj({ invite: ref('Invite'), inviteUrl: { type: 'string' }, emailed: { type: 'boolean', description: 'false for demo addresses (never emailed)' } }), errors: [400, 403, 404, 409], description: 'Valid 7 days. Re-inviting the same address replaces the old link. The token is stored hashed.' })
+  },
+  '/trips/{tripId}/invites/{inviteId}': { delete: op('Members', 'Revoke an invite (owner)', { params: [P.tripId, P.inviteId], ok: 204, errors: [403, 404] }) },
+  '/me/invites': { get: op('Members', 'Invites waiting for my email address', { okSchema: obj({ invites: { type: 'array', items: ref('Invite') } }) }) },
+  '/invites/preview': { post: op('Members', 'What an invitation link is for (public)', { auth: false, body: TOKEN, okSchema: obj({ invite: ref('Invite'), accountExists: { type: 'boolean' } }), errors: [400, 404] }) },
+  '/invites/accept': { post: op('Members', 'Accept an invitation link', { body: TOKEN, okSchema: obj({ trip: obj({ id, title: { type: 'string' } }), role: { type: 'string' } }), errors: [400, 403, 404, 409], description: 'One transaction: add the member + delete the invite + log the activity. Only the invited address can accept. Accepting twice adds the member once.' }) },
+  '/invites/{inviteId}/accept': { post: op('Members', 'Accept an invite from my list', { params: [P.inviteId], okSchema: obj({ trip: obj({ id, title: { type: 'string' } }), role: { type: 'string' } }), errors: [404, 409] }) },
+  '/invites/{inviteId}': { delete: op('Members', 'Decline an invite from my list', { params: [P.inviteId], ok: 204, errors: [404] }) },
+  '/trips/{tripId}/members/{userId}': {
+    patch: op('Members', 'Change a member\'s role (owner)', { params: [P.tripId, P.memberId], body: obj({ role: { type: 'string', enum: ['owner', 'editor', 'viewer'] } }, ['role']), okSchema: obj({ member: obj({ userId: id, role: { type: 'string' } }) }), errors: [400, 403, 404, 409], description: 'The last owner can\'t be demoted (409); the check is part of the atomic update.' }),
+    delete: op('Members', 'Leave (yourself) or remove someone (owner)', { params: [P.tripId, P.memberId], ok: 204, errors: [403, 404, 409], description: 'Their open tabs are taken out of the trip\'s live room at once.' })
+  },
+  '/trips/{tripId}/activity': { get: op('Members', 'The trip\'s activity log, newest first', { params: [P.tripId, { name: 'before', in: 'query', schema: id, description: 'Cursor: nextBefore of the previous page' }, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } }], okSchema: obj({ activity: { type: 'array', items: ref('Activity') }, nextBefore: { ...id, nullable: true } }), errors: [404] }) },
   '/users/{userId}/avatar': {
     get: {
       ...op('Profile', 'A user\'s avatar (public: used in <img src>)', { auth: false, params: [P.userId], errors: [404] }),
@@ -173,10 +198,11 @@ export function buildOpenApiSpec() {
       version: '1.0.0',
       description: 'REST API of TripWeave, a collaborative trip planner. Changes are made over REST; Socket.io (same server) broadcasts them to everyone in the trip after the database commit.\n\n'
         + '**Try it:** call `POST /auth/login` (demo logins in the README), copy `accessToken`, press **Authorize** and paste it. Tokens last 15 minutes.\n\n'
+        + '**Live updates:** connect Socket.io with `auth: { token }`, emit `trip:join` `{ tripId }` (ack `{ ok, users }`), then listen for `trip:event`, `activity:created`, `presence`, `trip:members`, `trip:deleted`. Emit `presence:day` `{ tripId, dayId }` to show which day you are looking at.\n\n'
         + 'Errors always look like `{ "error": { "code", "message", "details?" } }`. Money is always an integer in minor units (paise, cents).'
     },
     servers: [{ url: `${config.appUrl}/api` }],
-    tags: ['Auth', 'Profile', 'Trips', 'Itinerary', 'Planning', 'Catalogue', 'Meta'].map(function tag(name) { return { name }; }),
+    tags: ['Auth', 'Profile', 'Trips', 'Itinerary', 'Planning', 'Members', 'Catalogue', 'Meta'].map(function tag(name) { return { name }; }),
     components: {
       securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
       schemas

@@ -25,11 +25,18 @@ export async function createTrip(person, overrides = {}) {
   return response.body.trip;
 }
 
-// Until invites exist (Phase 5) tests add members straight in the database;
-// afterwards this helper goes through the real invite flow.
-export async function addMemberDirect(tripId, person, role) {
-  const { Trip } = await import('../../src/models/index.js');
-  await Trip.updateOne({ _id: tripId }, { $push: { members: { user: person.user.id, role } } });
+// The real invite flow: the owner invites, the person accepts the link.
+export async function invite(owner, tripId, email, role) {
+  const response = await owner.client.post(`/api/trips/${tripId}/invites`, { token: owner.token, json: { email, role } });
+  if (response.status !== 201) throw new Error(`Invite failed: ${response.status} ${JSON.stringify(response.body)}`);
+  return { ...response.body, token: response.body.inviteUrl.split('#token=')[1] };
+}
+
+export async function addMember(owner, tripId, person, role) {
+  const { token } = await invite(owner, tripId, person.user.email, role);
+  const response = await person.client.post('/api/invites/accept', { token: person.token, json: { token } });
+  if (response.status !== 200) throw new Error(`Accept failed: ${response.status} ${JSON.stringify(response.body)}`);
+  return response.body;
 }
 
 // A trip with an owner, an editor and a viewer: the usual cast.
@@ -39,7 +46,7 @@ export async function crew(baseUrl) {
   const viewer = await signUp(baseUrl, { name: 'Vera Viewer' });
   const stranger = await signUp(baseUrl, { name: 'Sam Stranger' });
   const trip = await createTrip(owner);
-  await addMemberDirect(trip.id, editor, 'editor');
-  await addMemberDirect(trip.id, viewer, 'viewer');
+  await addMember(owner, trip.id, editor, 'editor');
+  await addMember(owner, trip.id, viewer, 'viewer');
   return { owner, editor, viewer, stranger, trip };
 }

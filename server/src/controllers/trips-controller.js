@@ -7,6 +7,8 @@ import { validData } from '../validators/common.js';
 import { runInTransaction } from '../services/transaction.js';
 import { deleteTripCascade } from '../services/trip-cleanup.js';
 import { presentTripSummary, presentTripFull } from '../services/trip-view.js';
+import { announce } from '../services/trip-events.js';
+import appEvents, { EVENTS } from '../services/events.js';
 import { checkTripRange, datesInRange, planDayChanges } from '../lib/trip-dates.js';
 import { LIMITS } from '../lib/place-fields.js';
 import { buildRoleMap } from '../lib/permissions.js';
@@ -80,11 +82,19 @@ export async function update(req, res) {
     if (changes.add.length) await Day.insertMany(changes.add.map(function day(date) { return { trip: trip._id, date }; }), { session });
     if (changes.remove.length) await Day.deleteMany({ trip: trip._id, date: { $in: changes.remove } }, { session });
   });
+  // After the commit. Without the role: each client keeps its own
+  // permissions. Changed dates add/remove days, so clients reload.
+  announce(req, 'trip.updated', {
+    payload: { trip: presentTripSummary(trip), daysChanged: datesChanged },
+    activity: { summary: datesChanged ? `${req.user.name} changed the dates to ${startDate} – ${endDate}` : `${req.user.name} updated the trip details` }
+  });
   res.json({ trip: await presentTripFull(trip, role) });
 }
 
 export async function remove(req, res) {
   const { trip } = req.access;
+  const memberIds = trip.members.map(function id(m) { return String(m.user); });
   await runInTransaction(function deleteAll(session) { return deleteTripCascade(trip._id, session); });
+  appEvents.emit(EVENTS.TRIP_DELETED, { tripId: String(trip._id), memberIds });
   res.status(204).end();
 }

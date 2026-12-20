@@ -13,6 +13,7 @@ const RegisterPage = lazy(function load() { return import('../features/auth/Regi
 const TripsPage = lazy(function load() { return import('../features/trips/TripsPage.jsx'); });
 const TripPage = lazy(function load() { return import('../features/itinerary/TripPage.jsx'); });
 const ProfilePage = lazy(function load() { return import('../features/profile/ProfilePage.jsx'); });
+const InvitePage = lazy(function load() { return import('../features/collab/InvitePage.jsx'); });
 const NotFoundPage = lazy(function load() { return import('./NotFoundPage.jsx'); });
 
 function protect(element) {
@@ -35,6 +36,8 @@ export const routes = [
       { path: 'trips', element: protect(<TripsPage />) },
       { path: 'trips/:tripId', element: protect(<TripPage />) },
       { path: 'profile', element: protect(<ProfilePage />) },
+      // Public: it decides itself whether to offer log in, sign up or accept.
+      { path: 'invite', element: <InvitePage /> },
       { path: '*', element: <NotFoundPage /> }
     ]
   }

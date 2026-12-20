@@ -55,11 +55,12 @@ describe('trips API', function suite() {
   it('adds and removes days when the dates change, refusing to drop days with places', async function dates() {
     const { owner, trip } = await crew(server.baseUrl);
     const url = `/api/trips/${trip.id}`;
+    const before = (await owner.client.get(url, { token: owner.token })).body.trip.version;
     const moved = await owner.client.patch(url, { token: owner.token, json: { startDate: '2027-04-15', endDate: '2027-04-18' } });
     assert.equal(moved.status, 200);
     assert.deepEqual(moved.body.trip.days.map(function date(d) { return d.date; }), ['2027-04-15', '2027-04-16', '2027-04-17', '2027-04-18']);
     // A version bump on every change, for stale-event detection later.
-    assert.equal(moved.body.trip.version, 1);
+    assert.equal(moved.body.trip.version, before + 1);
 
     const lastDay = moved.body.trip.days[3];
     await owner.client.post(`/api/days/${lastDay.id}/places`, { token: owner.token, json: { name: 'Gelato' } });

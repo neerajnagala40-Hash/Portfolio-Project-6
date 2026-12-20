@@ -45,6 +45,8 @@ const initialState = {
   tripId: null,
   status: 'idle',
   error: null,
+  // 'deleted' | 'removed' when the trip disappears while open.
+  accessLost: null,
   trip: null,
   dayIds: [],
   days: {},
@@ -128,6 +130,39 @@ const itinerarySlice = createSlice({
     },
     tripClosed: function closed() {
       return initialState;
+    },
+    // A change made by someone else, from the socket (B10). The payload
+    // always carries full objects with versions, so this replaces, never
+    // merges, and the version checks above drop anything stale.
+    tripEventReceived: function received(state, action) {
+      const { tripId, type, payload } = action.payload;
+      if (tripId !== state.tripId) return;
+      switch (type) {
+        case 'place.created':
+        case 'place.updated':
+        case 'place.moved':
+          upsertPlace(state, payload.place);
+          applyReordered(state, payload.reordered);
+          break;
+        case 'place.deleted':
+          delete state.places[payload.placeId];
+          break;
+        case 'day.updated':
+          if (state.days[payload.day.id] && isNewer(state.days[payload.day.id], payload.day)) state.days[payload.day.id] = payload.day;
+          break;
+        case 'route.applied':
+          applyReordered(state, payload.positions);
+          break;
+        case 'trip.updated':
+          // Without permissions in the payload: ours are kept by the spread.
+          if (state.trip && payload.trip.version >= state.trip.version) state.trip = { ...state.trip, ...payload.trip };
+          break;
+        default:
+          break; // member.* events reload the trip (socket middleware)
+      }
+    },
+    tripAccessLost: function lost(state, action) {
+      if (action.payload.tripId === state.tripId) state.accessLost = action.payload.reason;
     }
   },
   extraReducers: function build(builder) {
@@ -161,7 +196,7 @@ const itinerarySlice = createSlice({
   }
 });
 
-export const { tripReplaced, tripHeaderChanged, dayChanged, placeChanged, placeDeleted, placesReordered, placeMovedLocally, tripClosed } = itinerarySlice.actions;
+export const { tripReplaced, tripHeaderChanged, dayChanged, placeChanged, placeDeleted, placesReordered, placeMovedLocally, tripClosed, tripEventReceived, tripAccessLost } = itinerarySlice.actions;
 export default itinerarySlice.reducer;
 
 export function selectItinerary(state) { return state.itinerary; }

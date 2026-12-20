@@ -5,11 +5,13 @@ import { combineReducers } from '@reduxjs/toolkit';
 import authReducer, { logout, logoutEverywhere, sessionExpired } from '../features/auth/authSlice.js';
 import tripsReducer from '../features/trips/tripsSlice.js';
 import itineraryReducer from '../features/itinerary/itinerarySlice.js';
+import collabReducer from '../features/collab/collabSlice.js';
 
 const reducers = {
   auth: authReducer,
   trips: tripsReducer,
-  itinerary: itineraryReducer
+  itinerary: itineraryReducer,
+  collab: collabReducer
 };
 
 const RESET_ON = new Set([logout.fulfilled.type, logoutEverywhere.fulfilled.type, sessionExpired.type]);

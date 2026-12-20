@@ -6,8 +6,10 @@
 import { Trip } from '../models/trip.js';
 import { Day } from '../models/day.js';
 import { Place } from '../models/place.js';
+import { Invite } from '../models/invite.js';
+import { Activity } from '../models/activity.js';
 
-const OWNED_BY_TRIP = [Place, Day];
+const OWNED_BY_TRIP = [Place, Day, Invite, Activity];
 
 export function registerTripOwned(Model) {
   if (!OWNED_BY_TRIP.includes(Model)) OWNED_BY_TRIP.push(Model);

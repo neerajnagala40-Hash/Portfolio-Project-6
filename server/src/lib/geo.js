@@ -25,3 +25,9 @@ export function travelMinutes(meters) {
   const transit = Math.ceil(10 + meters * 0.003);
   return Math.min(walk, transit);
 }
+
+// "850 m", "2.3 km", "23 km" (for log lines and emails).
+export function formatDistance(meters) {
+  if (meters < 1000) return `${Math.round(meters)} m`;
+  return `${(meters / 1000).toFixed(meters < 10_000 ? 1 : 0)} km`;
+}

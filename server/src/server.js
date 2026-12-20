@@ -8,6 +8,8 @@ import { createApp } from './app.js';
 import { verifyEmailTransport } from './services/email.js';
 import { syncCatalog } from './services/catalog.js';
 import { rebuildSearchIndex } from './services/search-index.js';
+import { registerListeners } from './services/listeners.js';
+import { attachSockets, detachSockets } from './sockets/index.js';
 
 async function start() {
   try {
@@ -27,8 +29,10 @@ async function start() {
     logger.error('Could not sync the places catalogue', { error: error.message });
   }
 
+  registerListeners();
   const app = createApp();
   const server = http.createServer(app);
+  attachSockets(server);
   // Not awaited: a slow SMTP server must not delay start-up; the result is logged.
   if (config.isProduction) verifyEmailTransport();
 
@@ -41,6 +45,9 @@ async function start() {
   // cut-off responses.
   function shutdown(signal) {
     logger.info(`${signal} received, shutting down`);
+    // Closing Socket.io first ends the long-lived connections, which would
+    // otherwise keep server.close() waiting.
+    detachSockets();
     server.close(async function onClosed() {
       await disconnectDatabase();
       process.exit(0);

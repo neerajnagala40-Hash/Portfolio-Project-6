@@ -7,9 +7,12 @@ import mongoose from 'mongoose';
 import { connectDatabase, disconnectDatabase } from '../../src/config/database.js';
 import { createApp } from '../../src/app.js';
 import { registerModels } from '../../src/models/index.js';
+import { registerListeners } from '../../src/services/listeners.js';
+import { attachSockets, detachSockets } from '../../src/sockets/index.js';
 
 export async function startTestServer(options = {}) {
   registerModels();
+  registerListeners();
   if (mongoose.connection.readyState !== 1) await connectDatabase();
   // Unique indexes must exist before tests rely on them, and collections must
   // exist before a transaction writes to them (MongoDB 7 can create them
@@ -20,6 +23,7 @@ export async function startTestServer(options = {}) {
   }));
   const app = createApp(options);
   const server = http.createServer(app);
+  if (options.sockets) attachSockets(server);
   if (options.attach) options.attach(server, app);
   await new Promise(function listen(resolve) { server.listen(0, '127.0.0.1', resolve); });
   const { port } = server.address();
@@ -28,6 +32,7 @@ export async function startTestServer(options = {}) {
     server,
     baseUrl: `http://127.0.0.1:${port}`,
     async close() {
+      if (options.sockets) await detachSockets();
       if (options.detach) await options.detach();
       server.closeAllConnections();
       await new Promise(function closeServer(resolve) { server.close(resolve); });

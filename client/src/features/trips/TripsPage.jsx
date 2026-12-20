@@ -8,6 +8,7 @@ import Dialog from '../../components/Dialog.jsx';
 import Alert from '../../components/Alert.jsx';
 import Spinner from '../../components/Spinner.jsx';
 import TripForm from './TripForm.jsx';
+import MyInvites from '../collab/MyInvites.jsx';
 import { fetchTrips, createTrip, selectTrips } from './tripsSlice.js';
 import { formatRange, tripTiming } from '../../lib/dates.js';
 import { formatMoney } from '../../lib/money.js';
@@ -73,6 +74,7 @@ export default function TripsPage() {
         </div>
         <Button onClick={function open() { setCreating(true); }}>New trip</Button>
       </PageHeader>
+      <MyInvites />
       {status === 'loading' && items.length === 0 && <Spinner label="Loading your trips…" />}
       {status === 'error' && <Alert tone="error">{error.message}</Alert>}
       {status === 'ready' && items.length === 0 && (

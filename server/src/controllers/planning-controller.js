@@ -2,6 +2,8 @@
 import { validData } from '../validators/common.js';
 import { loadDayPlaces, proposeRoute, applyRoute, planSchedule } from '../services/day-planning.js';
 import { getSearchIndex } from '../services/search-index.js';
+import { announce } from '../services/trip-events.js';
+import { formatDistance } from '../lib/geo.js';
 import { presentCatalogPlace } from './catalog-controller.js';
 import { NotFoundError } from '../errors/app-error.js';
 
@@ -27,6 +29,13 @@ export async function applyOptimisedRoute(req, res) {
   checkEnds(places, options);
   const route = proposeRoute(places, options);
   const positions = route.changed ? await applyRoute(places, route) : null;
+  if (positions) {
+    const { day } = req.access;
+    announce(req, 'route.applied', {
+      payload: { dayId: String(day._id), positions },
+      activity: { summary: `${req.user.name} optimised the route for ${day.date}: ${formatDistance(route.distanceMeters)} instead of ${formatDistance(route.originalDistanceMeters)}`, data: { dayId: String(day._id) } }
+    });
+  }
   res.json({ route, positions });
 }
 

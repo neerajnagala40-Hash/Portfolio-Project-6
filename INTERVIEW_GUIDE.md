@@ -3,7 +3,7 @@
 > The code shows **what** exists. This guide records **why**, what was left out, and the trade-offs, so every decision can be explained in an interview.
 > Written **alongside** the code, phase by phase (11 sections from `../Project Interview Guide Checklist for every project.pdf`).
 
-**Progress:** Phase 0 ✅ · Phase 1 ✅ · Phase 2 ✅ · Phase 3 ✅ · Phase 4 ✅ (all 2026-12-20)
+**Progress:** Phase 0 ✅ · Phase 1 ✅ · Phase 2 ✅ · Phase 3 ✅ · Phase 4 ✅ · Phase 5 ✅ (all 2026-12-20)
 
 > ### ⏰ Before an interview
 > *(Filled in at deploy: wake the Render site, check the EC2 API's `/healthz`, log in once as the demo owner, keep a second window ready as the demo editor.)*
@@ -44,6 +44,8 @@ Nginx on EC2 (HTTPS, WebSocket upgrade)  →  PM2 (1 process)  →  Node/Express
 | `days` | trip, date, title, notes, startMinute/endMinute (scheduler window), version | unique `{ trip, date }`: one day per date even if two edits race |
 | `places` | trip, day, **position** (fractional), name, category, location `{lat,lng}` or null, durationMinutes, costMinor, openingHours `{open,close}` in minutes or null, priority 1–3, fixedStartMinute, catalogPlace, version | `{ day, position }` (a day in order), `{ trip }` |
 | `catalogplaces` | the 200-place dataset: name, city, country, category, location, duration, hours, costMinor, currency | unique `{ city, name }` |
+| `invites` (Phase 5) | trip, email, role, tokenHash (SHA-256), invitedBy, expiresAt | unique `tokenHash`; unique `{ trip, email }` (re-inviting replaces the link); TTL on `expiresAt` |
+| `activities` (Phase 5) | trip, actor, actorName (at the time), type, summary, data | `{ trip, createdAt: -1, _id: -1 }`: the log newest first, with a stable tie-break for cursor paging |
 
 **Modelling choices:**
 - **Members embedded in the trip**, not a separate collection: at most 20, always needed with the trip (every permission check), and a role change is one atomic document update.
@@ -52,7 +54,8 @@ Nginx on EC2 (HTTPS, WebSocket upgrade)  →  PM2 (1 process)  →  Node/Express
 - **Dates are strings, times are minutes.** A trip day is a calendar date in the destination, not an instant; a `Date` would shift with the reader's time zone. `"2027-04-14"` compares correctly as text and arithmetic runs in UTC (every UTC day is 24 h, DST can't bite; tested across the March DST change). Opening hours and the day window are minutes since midnight in local time, which is all the scheduler needs. No date library (not allowed).
 - **Money as integer minor units** (`budgetMinor`, `costMinor`), with ISO 4217 digits per currency (JPY has none). Validated as safe integers.
 - **Version fields** on trip, day and place: bumped on every change; a place edit may send the version it saw and gets a 409 with the current copy if someone saved first (atomic `findOneAndUpdate({ _id, version })`).
-- **Transactions so far:** creating a trip (trip + its days), changing dates (trip + added days + removed days), deleting a trip (trip + days + places, extendable via `registerTripOwned`).
+- **Transactions so far:** creating a trip (trip + its days), changing dates (trip + added days + removed days), deleting a trip (trip + days + places + invites + activity), **accepting an invite** (add member + delete invite + activity row; a test forces a failure after the member was added and checks that nothing, not even the version bump, was kept).
+- **Guards inside the update's filter** instead of a read-then-write check: the member limit (`'members.19': { $exists: false }`) and "another owner still exists" (`$elemMatch` on owners other than the target). Two requests racing for the last seat, or two owners demoting each other, can't both pass, because MongoDB checks the filter and applies the update as one atomic step on that document (both races are tested).
 
 **Replica set and transactions.** A *replica set* is a group of MongoDB servers holding the same data: one primary takes writes, secondaries copy its operation log (oplog). Multi-document **transactions** are built on that machinery, so MongoDB only allows them on a replica set (or sharded cluster), never on a standalone server. Atlas is always a replica set. Locally I converted the Homebrew MongoDB into a one-member replica set (`replSetName: rs0` + `rs.initiate()`), so development and tests run exactly the same transaction code as production.
 
@@ -76,6 +79,18 @@ Swagger UI at `/api-docs` (spec at `/api-docs.json`), hand-written; a test fails
 | PATCH, DELETE | `/api/places/:placeId` | owner, editor | edit (optional `version` check) / remove |
 | POST | `/api/places/:placeId/move` | owner, editor | `{ index, dayId? }` within the trip |
 | GET | `/api/catalog/cities` · `/api/catalog/places` · `/api/catalog/places/:id` | signed in | browse the dataset |
+| GET | `/api/catalog/search?q=` | signed in | hash + binary-search index (§7.3) |
+| GET, POST | `/api/days/:dayId/route` | view / owner, editor | preview / apply the shortest order (§7.1) |
+| GET | `/api/days/:dayId/schedule` | view | fit the day into time slots (§7.2) |
+| GET, POST | `/api/trips/:tripId/invites` | owner | pending invites / invite by email (returns the link too) |
+| DELETE | `/api/trips/:tripId/invites/:inviteId` | owner | withdraw |
+| POST | `/api/invites/preview` | public (token) | what the link is for |
+| POST | `/api/invites/accept` · `/api/invites/:id/accept` | the invited address | join (transaction) |
+| GET · DELETE | `/api/me/invites` · `/api/invites/:id` | signed in | invites for my address / decline |
+| PATCH, DELETE | `/api/trips/:tripId/members/:userId` | owner / self or owner | change role / remove or leave (last owner protected) |
+| GET | `/api/trips/:tripId/activity?before=` | view | the log, cursor-paged |
+
+**Socket.io (Phase 5):** handshake `auth: { token }` (same JWT); `trip:join` (membership re-checked in the database, ack `{ ok, users }`), `trip:leave`, `presence:day`. Server → client: `trip:event` (every change with full objects + versions, skipping the sender's socket), `activity:created`, `presence` (who, and which days their tabs show), `trip:members`, `trips:changed` (my own membership), `trip:deleted`.
 
 **Permissions** (`lib/permissions.js`, one table, unit-tested): owner = everything; editor = `trip.update`, `itinerary.edit`, `expenses.edit`; viewer = `trip.view`, `expenses.view`. `access(resource, action)` loads the trip behind any id (trip, day, place), builds a `Map(userId → role)`, and answers **404** to non-members (a trip's existence isn't revealed) and **403** to members without the right.
 
@@ -100,6 +115,13 @@ Swagger UI at `/api-docs` (spec at `/api-docs.json`), hand-written; a test fails
 | Native HTML5 drag-and-drop + ↑/↓ + "Move to…" | No drag library allowed; drag alone excludes keyboard and many touch users | Native drag doesn't work on touch screens: the buttons cover them |
 | Avatar shrunk in the browser with `<canvas>` (256 px JPEG) | No image library allowed on the server; phone photos are 3–8 MB, the limit is 1 MB | Relies on the browser decoding the format |
 | Lazy routes (`React.lazy`) | The landing page doesn't download the trip page's code | A brief spinner on first visit to a page |
+| REST for changes, Socket.io only to broadcast after commit (P5) | One code path for writes (validation, permissions, transactions); sockets can't bypass any of it | Two channels to keep consistent; versions handle ordering |
+| Event bus (Node `EventEmitter`) between controllers and listeners | A controller says "place moved"; the activity log and sockets listen. Adding the Phase 6 emails is one more listener | One indirection to follow when reading the code |
+| Skip the sender's socket (`X-Socket-Id` header → `except()`) | Its tab already has the server's answer; applying the echo would flicker | A forged id can at worst hide one update from one socket inside the same room |
+| Presence = trip + day, kept in memory (Map of Maps) | Cheap, live, pure and unit-tested; one PM2 process (B14) | Lost on restart (clients rejoin within seconds); several processes would need a shared store |
+| Day in view via `IntersectionObserver`, debounced 400 ms | The browser's own API, no scroll listeners; scrolling past five days sends one update | "Looking at" means "most visible", not "clicked" |
+| Removed members leave the room at once (server-side `leave`) | Otherwise their open tab would keep receiving changes until it reconnects | Needs the user room (`user:<id>`) to find their sockets |
+| Activity log cursor-paged (`before=<id>`) | New rows arrive constantly; page numbers would repeat or skip rows | No "jump to page 7" |
 | Seed refuses production, needs `--remote` + typing the database name for Atlas | A `.env` pointing at Atlas must never be wiped by accident (P4/P5) | One more step for the live demo |
 
 ## 6. What we didn't use and why
@@ -198,11 +220,14 @@ Times are minutes since midnight in local time (no time-zone library needed).
 - **Map(userId → role)** per request for O(1) permission checks.
 - **Grouping by Map** when building a trip view: places grouped by day in O(n).
 - **Fractional positions** (midpoints, renumbering when precision runs out).
+- **Map of Maps** for presence (trip → user → sockets → day): join/leave O(1), one person with several tabs counted once.
 
 ## 8. Security, testing and deployment
 **Security (Phase 1):** bcrypt (cost 12; 4 in tests), dummy-hash comparison so unknown emails take as long as wrong passwords; login lockout; every text field `isString()` first (no `{ "$gt": "" }` NoSQL injection); `matchedData` only (no mass assignment); pinned JWT algorithm (a `none` token is refused, tested); secrets redacted from every log line; strict API CSP (`default-src 'none'`); 100 kB JSON limit; CORS allow-list.
 
 **Testing:** `npm test` = unit + integration against `tripweave-test` on the local replica set. The config refuses any test database that isn't local and ending in `-test`, so tests can never touch Atlas. Phase 1: 43 tests (config, replica-set detection, file types, attempt limiter, auth incl. token theft and two-tab race, profile and avatars incl. disguised SVG and 1 MB limit, docs ↔ routes, transaction commit/rollback/isolation).
+
+**Phase 5 tests:** invites (hash stored, preview, wrong address 403, replaced links, double accept, rollback, member-limit race), members (roles, last owner, demotion race, leave/remove), activity paging, and real Socket.io clients (auth, room membership, broadcast skips sender and strangers, presence with days, removed member kicked, trip deleted). 145 server tests, 77 client tests.
 
 **Deployment:** Phase 8.
 
@@ -215,6 +240,7 @@ Times are minutes since midnight in local time (no time-zone library needed).
 ## 10. Challenges and fixes
 | # | Problem | Cause | Fix |
 |---|---|---|---|
+| 6 | The activity panel dropped a line that had arrived live just before the first page loaded | The merge kept "page rows not already known" first and then "known rows not in the page"; a live row that was also in the page ended up in neither | Rewrote the merge: live rows not in the page stay on top, then the page. Found by the client unit test written for exactly that race, before any manual testing |
 | 5 | Couldn't check the 360 px layout: the browser window wouldn't shrink below 605 px, and the same-origin `<iframe>` trick showed a blank frame | The preview server sends the production CSP, whose `frame-ancestors 'none'` forbids framing (as it should: clickjacking defence) | Ran the layout check against the Vite dev server (no CSP header) in 360/768 px iframes, measuring `scrollWidth` and any element past the edge. Also learned the "has session" hint is per origin (port), while the refresh cookie is per host |
 | 4 | Building the search index for 50 000 places took 1.4 s | Each `add()` spliced into the sorted arrays: O(n) shifting per insert, O(n²) in total | Bulk build: fill the hash maps, then sort each array once (O(n log n)): 152 ms. `add()` keeps the splice for one-off inserts |
 | 3 | Route optimiser up to 16.6 % longer than optimal (test target 15 %) | 2-opt can only reverse stretches; it gets stuck when one stop is simply in the wrong place | Added Or-opt (move a run of 1–3 stops), alternated with 2-opt: worst 8.3 %, optimal in 193/200 random days. The test wasn't loosened |
@@ -276,5 +302,13 @@ Rated 1 (recall) to 5 (design under constraints).
 | 49 | How did you do drag-and-drop without a library, and keep it accessible? | 3 | HTML5 `draggable` + `dragover`/`drop`; a pure `dropIndex` corrects for the dragged row leaving its slot. ↑/↓ buttons and a "Move to…" select do the same for keyboard and touch, with a live-region announcement |
 | 50 | Why parse money from text instead of `parseFloat(x) * 100`? | 2 | `0.29 * 100` is `28.999999999999996`; splitting the string into whole and fraction parts gives exact integers |
 | 51 | Why do dates render in UTC on the client? | 3 | A trip date is a calendar day at the destination; `new Date('2027-04-14')` shown in New York's local time is the 13th. Formatting with `timeZone: 'UTC'` shows the stored date everywhere |
+| 53 | Why is accepting an invite a transaction? What could go wrong without it? | 3 | Three writes (add member, delete invite, activity row). A crash between them could leave a member whose link still works, or a used invite with nobody added. The test forces a failure after the member is added and finds nothing changed |
+| 54 | How do you prove a transaction rolled back? | 4 | A test-only hook throws inside the transaction after the first write; then the test reads the trip (members, version), the invite and the activity log: all unchanged. Then it retries successfully |
+| 55 | Two owners demote each other at the same moment. What stops the trip from having no owner? | 5 | The check is in the update's filter (`members: { $elemMatch: { role: 'owner', user: { $ne: target } } }`), so it's atomic per document; the second update matches nothing and returns 409. A read-then-write check would let both pass |
+| 56 | Why does the client send `X-Socket-Id` with REST requests? | 3 | So the broadcast skips the tab that made the change (`io.to(room).except(id)`); it already has the server's answer. Worst case of a forged id: one socket in the same room misses one update |
+| 57 | How do you make sure a removed member stops receiving updates? | 4 | On `MEMBERS_CHANGED` with role null, the server finds their sockets through the `user:<id>` room and makes them leave the trip room; `trip:join` also re-checks membership in the database every time |
+| 58 | What happens to events sent while a client was offline? | 3 | They're lost (Socket.io doesn't queue them). On reconnect the middleware reloads the open trip; versions make the merge safe. Trade-off: one full reload per reconnect |
+| 59 | Why keep presence in memory, and what breaks with two server processes? | 5 | One PM2 process (B14): a Map of Maps is fast and simple. With two processes each would know only its own sockets and broadcasts wouldn't reach the other's clients: you'd need the Redis adapter (not allowed) or sticky sessions plus a shared store |
+| 60 | Why a Redux middleware for the socket instead of a hook in the trip page? | 3 | The connection outlives pages (sign-in to sign-out), and every message becomes an ordinary action handled by reducers, so it's testable with a fake socket (done) |
 | 52 | Where did you use React 19's new hooks? | 2 | `useActionState` + `useFormStatus` for login, register, trip and profile forms (pending state and errors without extra state); `useTransition` so search results render without blocking typing |
 | 27 | How does the catalogue reach production without running the seed? | 3 | Idempotent upsert of the JSON dataset at start-up keyed by (city, name); the wiping seed never runs against Atlas without `--remote` and typing the name |

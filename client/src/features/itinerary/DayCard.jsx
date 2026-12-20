@@ -2,6 +2,7 @@ import { memo, useState } from 'react';
 import styled from 'styled-components';
 import Button from '../../components/Button.jsx';
 import PlaceRow from './PlaceRow.jsx';
+import Avatar from '../../components/Avatar.jsx';
 import { formatDay } from '../../lib/dates.js';
 import { formatMoney } from '../../lib/money.js';
 import { LIMITS } from '../../lib/place-fields.js';
@@ -16,6 +17,15 @@ const Column = styled.section`
   h3 { margin: 0; font-size: 18px; }
   header p { margin: 0; font-size: 14px; color: ${function muted(p) { return p.theme.colors.textMuted; }}; }
   ol { list-style: none; padding: 0; margin: 0 0 10px; min-height: 12px; }
+`;
+
+const Viewers = styled.p`
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: ${function muted(p) { return p.theme.colors.textMuted; }};
 `;
 
 const Tools = styled.div`
@@ -35,7 +45,7 @@ const Empty = styled.p`
 
 // One day of the itinerary. Drag state lives in the trip page (a place can
 // be dropped on another day), the hover marker here.
-function DayCard({ day, index, places, currency, canEdit, dayOptions, drag, onAddPlace, onEditPlace, onRemovePlace, onMovePlace, onShowRoute, onShowSchedule, onEditDay }) {
+function DayCard({ day, index, places, currency, canEdit, dayOptions, drag, onAddPlace, onEditPlace, onRemovePlace, onMovePlace, onShowRoute, onShowSchedule, onEditDay, viewers = [] }) {
   const [over, setOver] = useState(null);
   const cost = places.reduce(function sum(total, p) { return total + (p.costMinor || 0); }, 0);
   const headingId = `day-${day.id}-heading`;
@@ -68,6 +78,7 @@ function DayCard({ day, index, places, currency, canEdit, dayOptions, drag, onAd
   return (
     <Column
       aria-labelledby={headingId}
+      data-day-id={day.id}
       className={drag.current && drag.current.dayId !== day.id ? 'drop-target' : undefined}
       onDragOver={canEdit ? handleDragOverColumn : undefined}
       onDragLeave={function leave() { setOver(null); }}
@@ -77,6 +88,12 @@ function DayCard({ day, index, places, currency, canEdit, dayOptions, drag, onAd
         <h3 id={headingId}>Day {index + 1} · {formatDay(day.date)}{day.title ? `: ${day.title}` : ''}</h3>
         <p>{day.startTime}–{day.endTime} · {places.length} {places.length === 1 ? 'place' : 'places'}{cost ? ` · ${formatMoney(cost, currency)} each` : ''}</p>
       </header>
+      {viewers.length > 0 && (
+        <Viewers>
+          {viewers.map(function face(person) { return <Avatar key={person.id} name={person.name} size={22} title="" />; })}
+          <span>{viewers.map(function name(person) { return person.name.split(' ')[0]; }).join(', ')} {viewers.length === 1 ? 'is' : 'are'} looking at this day</span>
+        </Viewers>
+      )}
       {day.notes && <p style={{ marginTop: 0 }}>{day.notes}</p>}
       {places.length === 0 ? (
         <Empty>{canEdit ? 'No places yet. Add one, pick from the places search, or drag one here.' : 'No places planned for this day.'}</Empty>
