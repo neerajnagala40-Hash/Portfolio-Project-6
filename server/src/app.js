@@ -10,10 +10,12 @@ import notFound from './middleware/not-found.js';
 import errorHandler from './middleware/error-handler.js';
 import { createLoginLimiter } from './middleware/login-limiter.js';
 import { createApiRouter } from './routes/index.js';
+import { createOpsRouter } from './routes/ops-routes.js';
 import { createDocsRouter } from './routes/docs-routes.js';
 
 // Options let tests inject a login limiter with a fake clock.
-export function createApp({ loginLimiter = createLoginLimiter() } = {}) {
+// ops: { user, password } for tests; production reads OPS_USER/OPS_PASSWORD.
+export function createApp({ loginLimiter = createLoginLimiter(), ops = null } = {}) {
   const app = express();
   app.locals.loginLimiter = loginLimiter;
 
@@ -48,6 +50,7 @@ export function createApp({ loginLimiter = createLoginLimiter() } = {}) {
   app.locals.apiRouter = apiRouter;
   app.use('/api', apiRouter);
 
+  app.use(createOpsRouter(ops ? { ops } : {}));
   app.use(notFound);
   app.use(errorHandler);
   return app;

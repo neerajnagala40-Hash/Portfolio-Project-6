@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useOptimistic, useState, useTransition } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import styled from 'styled-components';
 import Button from '../../components/Button.jsx';
@@ -74,6 +74,14 @@ export default function MoneyTab({ trip, meId }) {
   const [expenseDialog, setExpenseDialog] = useState(null);
   const [settleDialog, setSettleDialog] = useState(null);
   const canEdit = hasPermission(trip.permissions, 'expenses.edit');
+  // React 19's useOptimistic: a deleted expense disappears at once. While the
+  // transition runs the list is "the store minus pending deletes"; when it
+  // ends React falls back to the store, which no longer has it (success) or
+  // still has it (failure: it reappears, with an error toast).
+  const [, startTransition] = useTransition();
+  const [visibleExpenses, hideExpense] = useOptimistic(money.expenses, function withoutExpense(list, expenseId) {
+    return list.filter(function others(e) { return e.id !== expenseId; });
+  });
   const currency = trip.currency;
 
   useEffect(function load() {
@@ -95,12 +103,15 @@ export default function MoneyTab({ trip, meId }) {
   async function handleDelete(expense) {
     const yes = await confirm({ title: 'Delete expense?', message: `Delete “${expense.description}” (${formatMoney(expense.amountMinor, currency)})? Everyone’s balance changes back.`, confirmLabel: 'Delete', danger: true });
     if (!yes) return;
-    try {
-      await dispatch(deleteExpense(expense.id)).unwrap();
-      toast.show('Expense deleted');
-    } catch (problem) {
-      toast.show(problem.message, 'error');
-    }
+    startTransition(async function removeExpense() {
+      hideExpense(expense.id);
+      try {
+        await dispatch(deleteExpense(expense.id)).unwrap();
+        toast.show('Expense deleted');
+      } catch (problem) {
+        toast.show(`Couldn’t delete “${expense.description}”: ${problem.message}`, 'error');
+      }
+    });
   }
 
   async function handleUndoSettlement(settlement) {
@@ -124,11 +135,11 @@ export default function MoneyTab({ trip, meId }) {
           <h2 id="expenses-heading">Expenses</h2>
           {canEdit && <Button onClick={function add() { setExpenseDialog({ expense: null }); }}>Add expense</Button>}
         </Row>
-        {money.expenses.length === 0 ? (
+        {visibleExpenses.length === 0 ? (
           <Muted>No expenses yet. {canEdit ? 'Add the first one: who paid, how much, and who shares it.' : 'Editors and owners can add them.'}</Muted>
         ) : (
           <ul>
-            {money.expenses.map(function row(e) {
+            {visibleExpenses.map(function row(e) {
               return (
                 <li key={e.id}>
                   <div className="line">

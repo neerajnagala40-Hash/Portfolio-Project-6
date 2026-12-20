@@ -11,6 +11,16 @@ const Hero = styled.section`
   p { font-size: 18px; color: ${function muted(p) { return p.theme.colors.textMuted; }}; }
 `;
 
+// Optimised by Gulp (npm run images) from assets/img/route-hero.svg.
+// Width and height are set so the page doesn't jump when it loads.
+const Illustration = styled.img`
+  display: block;
+  width: 100%;
+  max-width: 640px;
+  height: auto;
+  margin: 32px auto 0;
+`;
+
 const Actions = styled.div`
   display: flex;
   flex-wrap: wrap;
@@ -62,6 +72,7 @@ export default function LandingPage() {
           <Link className="primary" to="/register">Create a free account</Link>
           <Link className="secondary" to="/login">Log in</Link>
         </Actions>
+        <Illustration src="/img/route-hero.svg" width="640" height="220" alt="A day's route through four numbered stops" />
       </Hero>
       <Features>
         {FEATURES.map(function feature([title, text]) {

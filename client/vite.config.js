@@ -27,6 +27,23 @@ export default defineConfig(function config({ mode }) {
     },
     // Source maps make errors on the live site readable. The code is public
     // on GitHub anyway, so they reveal nothing new (Lighthouse asks for them).
-    build: { sourcemap: true }
+    // Vendor code split into a few chunks by how often it changes: a deploy
+    // that only touches our code leaves these cached in returning browsers.
+    // (Rolldown's codeSplitting groups; the first matching group wins.)
+    build: {
+      sourcemap: true,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'react', test: /node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom|cookie|set-cookie-parser)[\\/]/, priority: 4 },
+              { name: 'state', test: /node_modules[\\/](@reduxjs|redux|redux-thunk|react-redux|reselect|immer|use-sync-external-store)[\\/]/, priority: 3 },
+              { name: 'styles', test: /node_modules[\\/](styled-components|stylis|@emotion|shallowequal|tslib|classnames)[\\/]/, priority: 2 },
+              { name: 'network', test: /node_modules[\\/](axios|socket\.io-client|socket\.io-parser|engine\.io-client|engine\.io-parser|@socket\.io|xmlhttprequest-ssl|debug|ms|ws)[\\/]/, priority: 1 }
+            ]
+          }
+        }
+      }
+    }
   };
 });
