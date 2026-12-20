@@ -6,7 +6,11 @@
 **Progress:** Phase 0 ✅ · Phase 1 ✅ · Phase 2 ✅ · Phase 3 ✅ · Phase 4 ✅ · Phase 5 ✅ (all 2026-12-20)
 
 > ### ⏰ Before an interview
-> *(Filled in at deploy: wake the Render site, check the EC2 API's `/healthz`, log in once as the demo owner, keep a second window ready as the demo editor.)*
+> 1. **10 minutes before:** open `https://<API_HOST>/healthz` (EC2 never sleeps, but this proves Atlas is reachable), then the Render site (static sites don't sleep either; this warms the cache).
+> 2. Log in as `owner@tripweave.demo` in one window and `editor@tripweave.demo` in a private window, both on the Paris trip: move a place to show live editing and presence.
+> 3. Have ready: the Money tab (settle-up), a route preview on day 1, `/api-docs`, and this guide's §7.
+> 4. If the demo data looks messy, reseed from your Mac (`npm run seed -- --remote`, type the database name back).
+> *(Exact addresses are added here once deployed.)*
 
 ---
 
@@ -273,7 +277,15 @@ Times are minutes since midnight in local time (no time-zone library needed).
 
 **Phase 7:** `/ops` (off without credentials, basic auth, lockout, contents), Postman collection ↔ spec, optimised images (smaller, viewBox and title kept). 178 server tests, 96 client tests. Manual: optimistic delete, keyboard tabs, 360 px Money tab and expense dialog. See `TESTING.md`.
 
-**Deployment:** Phase 8.
+**Deployment (Phase 8, files in `deploy/`):**
+- **AWS EC2** (Ubuntu 24.04, Free plan) with an Elastic IP; security group opens 22 (my IP only), 80 and 443; `ufw` as a second layer. Node listens on **127.0.0.1:4000 only** (`HOST`), so only Nginx can reach it.
+- **Nginx** reverse proxy (`nginx-tripweave-api.conf`): WebSocket upgrade for `/socket.io/`, 2 MB body limit, gzip, `X-Forwarded-*` headers. **HTTPS** with a free `sslip.io` hostname and a Let's Encrypt certificate from certbot (auto-renewing), the one approved non-course tool.
+- **PM2** (`ecosystem.config.cjs`): one fork-mode process (in-memory presence, limiter and timers; B14), memory-limit restart, exponential back-off, 12 s kill timeout so shutdown can drain, `pm2 startup` for reboots; logs rotated by Ubuntu's `logrotate`.
+- **Secrets**: `.env` created on the server with `read -s` and `umask 077` / `chmod 600`, never sent through chat; `.pem` keys `chmod 400`, git-ignored.
+- **`deploy.sh`**: `git pull --ff-only` → `npm ci --omit=dev` → unit tests → `pm2 reload` → health check; stops at the first failure.
+- **Render** static site (`render.yaml`): `/api/*` rewritten to EC2 (same-origin cookie), Socket.io straight to EC2, CSP/security headers, 1-year cache on hashed assets; a client test fails the build if the CSP, rewrite and socket URL disagree.
+- **Atlas**: its own database user with readWrite on `tripweave` only; network access limited to the Elastic IP.
+- **Fresh-clone rehearsal** before pushing: install, test and build from a clean `git clone` (only committed files exist there).
 
 ## 9. Known limitations and scaling
 - Login-attempt counters are in memory: they reset on restart and aren't shared between processes. Fine for one PM2 process (B14); several would need a shared store (Redis).
@@ -281,6 +293,7 @@ Times are minutes since midnight in local time (no time-zone library needed).
 - Dataset hours and prices are approximate and fixed per place (no seasons, no weekly closing days). A real product would pull them from a places API.
 - Reminders are at most once: an email that fails after its claim is logged, not retried. Reminders and presence assume one process (B14); two processes would need a lock (the claim already makes duplicates impossible, but timers would double the work).
 - Payments are only recorded: nothing checks that money actually moved.
+- **Client IPs behind two proxies.** REST requests pass Render's rewrite *and* Nginx; sockets only Nginx. `TRUST_PROXY_HOPS` can be right for one path only: counted at deploy (EC2_SETUP §7). If it stays at 1, the per-IP login limit sees Render's address for every visitor (the per-account limit still works).
 - Without a `version`, place edits are last-write-wins (the client sends the version once Phase 5's live editing is in).
 
 ## 10. Challenges and fixes
@@ -372,8 +385,14 @@ Rated 1 (recall) to 5 (design under constraints).
 | 70 | What does the public share link protect, and how? | 3 | 32 random bytes; only the SHA-256 is stored, so a database leak doesn't reveal working links; regenerating kills the old one. The response has no names, ids, emails or money, and is `noindex` |
 | 71 | Why put the share token after `#` instead of in the path? | 3 | Browsers never send the fragment to the server, and the page sends it in a POST body, so it can't end up in Nginx, Render or app logs, or in a `Referer` header |
 | 72 | The digest says "once per week". Which week, and why does that need care? | 3 | ISO weeks (Monday start, week 1 has the first Thursday) computed by hand in UTC; around New Year a date can belong to the previous year's week 53. Unit-tested at the boundaries |
+| 73 | Your tests printed `MongoClientClosedError` but passed. What was it and why did it matter for production? | 4 | Listener work (activity rows) still running after the response when the database closed. The same race would drop rows during a PM2 reload. Fix: track listener promises and `drain()` before disconnecting |
 | 74 | How does `useOptimistic` differ from just dispatching a "removed" action and re-adding on failure? | 3 | The optimistic value only exists while the transition runs; afterwards React shows the real state again. No manual undo, no risk of leaving a fake state behind |
 | 75 | Why split vendor code into separate chunks if the total size doesn't change? | 3 | Caching: our code changes every deploy, React almost never. Separate files with content hashes mean returning visitors download only what changed |
 | 76 | How do you keep a Postman collection from going stale? | 2 | Generate it from code and test it: every request must match a route in the OpenAPI spec, and the spec must match Express's routes |
 | 77 | What is on `/ops`, and why basic auth instead of the app's JWT? | 2 | Uptime, database state, memory, sockets, reminder runs, PM2 restarts. It's for one admin with a browser or curl, without an app account; basic auth over HTTPS, constant-time compare, lockout |
-| 73 | Your tests printed `MongoClientClosedError` but passed. What was it and why did it matter for production? | 4 | Listener work (activity rows) still running after the response when the database closed. The same race would drop rows during a PM2 reload. Fix: track listener promises and `drain()` before disconnecting |
+| 78 | Walk through a request from the browser to the database in production | 3 | Browser → Render static site → `/api` rewrite → Nginx on EC2 (TLS, headers) → PM2-managed Node on 127.0.0.1:4000 → Express middleware (security headers, auth, validation, role check) → controller → MongoDB Atlas transaction → response; then the event bus broadcasts over Socket.io (browser → Nginx directly) |
+| 79 | Why Nginx in front of Node instead of exposing Node on port 443? | 3 | TLS termination and renewal, WebSocket upgrades, body limits and slow-client buffering are Nginx's job; Node runs unprivileged on localhost, and a restart doesn't drop the port |
+| 80 | Why one PM2 process and not cluster mode on a 2-vCPU box? | 4 | Presence, the login limiter and reminder timers are in memory, and Socket.io rooms would need a shared adapter (Redis, not allowed) to span processes. One process is enough for the load; scaling would start with a shared store |
+| 81 | How do you get HTTPS without buying a domain? | 2 | sslip.io maps `13-201-4-9.sslip.io` to that IP with no DNS setup; certbot's Nginx plugin gets a Let's Encrypt certificate and renews it on a timer |
+| 82 | How do secrets reach the server? | 2 | Typed on the server into `.env` with `read -s` (not echoed, not in history), file mode 600, never in git or chat; the config refuses to start if one is missing |
+| 83 | What does `trust proxy` do, and why is it hard to get right here? | 5 | It tells Express how many `X-Forwarded-For` entries to trust when computing `req.ip`. REST passes two proxies (Render, Nginx), sockets one; too few and every user looks like Render (shared rate limit), too many and a direct caller can spoof its IP. Measured at deploy and documented |

@@ -82,4 +82,4 @@ npm run dev                 # http://localhost:5173 (proxies /api and /socket.io
 | `npm run images` | client | optimise `assets/img` into `public/img` (Gulp) |
 | `npm run build` / `npm run preview` | client | production build / serve it locally under the production CSP |
 
-More: [`TESTING.md`](TESTING.md) (how each part is tested), [`INTERVIEW_GUIDE.md`](INTERVIEW_GUIDE.md) (design decisions, algorithms, challenges, 70+ interview questions).
+More: [`TESTING.md`](TESTING.md) (how each part is tested), [`INTERVIEW_GUIDE.md`](INTERVIEW_GUIDE.md) (design decisions, algorithms, challenges, 80+ interview questions).

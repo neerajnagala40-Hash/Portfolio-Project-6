@@ -73,6 +73,11 @@ export function buildConfig(env) {
 
   const port = toInt(env.PORT, 4000);
   if (!(port >= 0 && port <= 65535)) problems.push('PORT must be a whole number between 0 and 65535');
+  // Which network interface to listen on. Empty = all (development). On EC2
+  // it is 127.0.0.1: only Nginx on the same machine can reach Node, even if
+  // the firewall were opened by mistake.
+  const host = env.HOST || '';
+  if (host && !/^(127\.0\.0\.1|0\.0\.0\.0|localhost|::1?)$/.test(host)) problems.push('HOST must be 127.0.0.1, localhost, 0.0.0.0, ::1 or empty');
 
   // Number of proxies in front of the app. On EC2 it is exactly one: Nginx on
   // the same machine (B14). The Render fallback for the API sets 3 (measured in
@@ -126,6 +131,7 @@ export function buildConfig(env) {
     isTest,
     isDevelopment: nodeEnv === 'development',
     port,
+    host,
     trustProxyHops,
     appUrl: (env.APP_URL || env.RENDER_EXTERNAL_URL || `http://localhost:${port}`).replace(/\/$/, ''),
     clientUrl,

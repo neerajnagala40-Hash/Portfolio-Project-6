@@ -38,7 +38,8 @@ async function start() {
   // Not awaited: a slow SMTP server must not delay start-up; the result is logged.
   if (config.isProduction) verifyEmailTransport();
 
-  server.listen(config.port, function onListening() {
+  // host undefined = every interface (development); 127.0.0.1 on EC2.
+  server.listen(config.port, config.host || undefined, function onListening() {
     logger.info(`TripWeave API listening on ${config.appUrl} (${config.env})`);
     startReminderJob();
   });

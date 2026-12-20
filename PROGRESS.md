@@ -1,6 +1,6 @@
 # TripWeave: Progress
 
-**Current status:** Phase 7 (polish) ✅ done 2026-12-20. **Next:** Phase 8 (deploy preparation), then the owner's review before any push (owner: "complete all phases from start to end, go ahead with the best settings"). Stop only for the owner's review before pushing, and AWS/Atlas/Render accounts at Phase 8.
+**Current status:** Phases 1–7 ✅ and Phase 8's preparation ✅ (2026-12-20). **Next: the owner reviews and tests locally.** Then, with the owner: create the public repo and push, Atlas user, EC2 (AWS account), Render, live checks, `v1-live` (deploy/EC2_SETUP.md) (owner: "complete all phases from start to end, go ahead with the best settings"). Stop only for the owner's review before pushing, and AWS/Atlas/Render accounts at Phase 8.
 
 ---
 
@@ -16,7 +16,7 @@
 | 5 | Collaboration: invites (transaction), Socket.io rooms, live editing, presence, activity | ✅ Done (145 server + 77 client tests; two users checked live in Chrome) | 2026-12-20 |
 | 6 | Expenses with splits (transactions), balances, settle-up UI, reminders job, share link | ✅ Done (171 server + 94 client tests; money tab, payment, share page checked in Chrome) | 2026-12-20 |
 | 7 | Polish: optimistic UI, performance, accessibility, Gulp, CSP, Postman, `/ops`, README draft | ✅ Done (178 server + 96 client tests; optimistic delete, keyboard tabs, 360 px checked) | 2026-12-20 |
-| 8 | Deploy: EC2 + Nginx + PM2 + HTTPS, Atlas, Render site, live checks, Lighthouse, `v1-live` | ⏳ | |
+| 8 | Deploy: EC2 + Nginx + PM2 + HTTPS, Atlas, Render site, live checks, Lighthouse, `v1-live` | 🟡 Prepared (deploy/ files, render.yaml + test, guide; fresh-clone rehearsal). Waiting for the owner's review, accounts and push | 2026-12-20 |
 
 (The phase list is the recommendation in PROJECT_SPEC Part B §4; B-Q1 confirms it.)
 
@@ -26,7 +26,8 @@
 None. All answered on 2026-12-20 (see the decisions table).
 
 ## Waiting for the owner
-Nothing until the review before pushing (after Phase 7) and the AWS account at Phase 8.
+1. **Review and test locally** (`npm run seed -- --yes`, both dev servers, demo logins in README).
+2. Then, together: create the public GitHub repo `Portfolio-Project-6` and push; Atlas database user; AWS account + EC2 (follow `deploy/EC2_SETUP.md`; secrets typed on the server only); Render Blueprint; fill in the two addresses; live checks incl. counting proxies and Lighthouse; branch `v1-live`.
 
 ## Local setup done
 - **Local MongoDB is a replica set** (2026-12-20, B2): `replication.replSetName: rs0` added to `/opt/homebrew/etc/mongod.conf` (backup: `mongod.conf.bak-before-rs0`), service restarted, `rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: '127.0.0.1:27017' }] })`. Node is PRIMARY. Projects 4–5 connect unchanged.
@@ -51,6 +52,7 @@ Nothing until the review before pushing (after Phase 7) and the AWS account at P
 | Phase 3 details | Route: k=4 nearest + Prim MST edges, Dijkstra all-pairs, best of nearest-neighbour / MST tour / user's order each improved by 2-opt + Or-opt (Or-opt added because 2-opt alone was 16.6 % off in the worst case); preview for anyone, apply for editors (recomputed on the server). Scheduler: bookings first, min-heap (earliest start, priority, close), rescue pass for must-sees; computed on request, not stored. Travel model: faster of walking 4.5 km/h and transit 10 min + 20 km/h; 15 min when coordinates are missing. Search: hash maps + sorted tokens/names with binary search, bulk build. Settle-up endpoint in Phase 6 | Claude (delegated), 2026-12-20 |
 | Phase 6 details | Splits: equal / shares / exact in integer minor units, leftover units to the first members in member order (property-tested: always sums to the total); computed shares stored on the expense so edits undo exactly; a **Balance** document per person per trip kept in step with `$inc` upserts inside the same transaction as the expense/settlement and its activity line (invariant test: 40 random operations, recount equals running balances, sum is zero); payments are recorded, never sent; currency locked once money exists; leaving or removing someone with a non-zero balance refused (409). Share link: owner-only, 32-byte token stored as SHA-256, link carried in the URL **fragment** (`/share#token=…`) and sent in a POST body, so it never reaches a log (spec said `/share/:token`; changed for the same reason as invites); response has no names, ids, emails or money, plus `X-Robots-Tag` and a `noindex` meta. Reminders: `setTimeout` loop (unref'd, first run after 1 min, then hourly), start reminder 1–3 days before (catches up after downtime), weekly digest per ISO week; each reminder is **claimed atomically before sending** (at most once, never twice); demo addresses skipped. Shutdown now drains pending event-listener work before closing MongoDB | Claude (delegated), 2026-12-20 |
 | Phase 7 details | `useOptimistic` for expense deletes; vendor chunks (main 512 kB → 40 kB); Gulp + gulp-imagemin optimise a hand-drawn SVG hero (run by hand, output committed, tested); Postman collection generated from code and tested against the spec; `/ops` (basic auth, lockout, PM2 info when run under PM2); README draft (live link and screenshots at deploy) and TESTING.md | Claude (delegated), 2026-12-20 |
+| Phase 8 prep details | API on EC2 behind Nginx (WebSocket upgrade, 2 MB bodies) with sslip.io + certbot; Node bound to 127.0.0.1 (new `HOST` setting, tested); PM2 one fork process, memory restart, back-off, 12 s kill timeout, `pm2 startup`; logrotate; `deploy.sh` (pull, `npm ci --omit=dev`, unit tests, reload, health check); `render.yaml` = static site only (API not on Render; fallback documented), placeholders for the API host checked by `render-config.test.js`; Atlas user readWrite on `tripweave`, IP allow-list = Elastic IP; `*.pem`/`*.key` git-ignored. Open item for deploy day: count the proxies on the REST path (Render rewrite + Nginx) and set `TRUST_PROXY_HOPS` | Claude (delegated), 2026-12-20 |
 | Owner instruction | Build all remaining phases in one go, no pausing between phases (saved as a memory) | Owner, 2026-12-20 |
 | Everything else | Proposals B1–B18 in PROJECT_SPEC Part B §2, adopted unless the owner objects | Claude (delegated), 2026-12-20 |
 
@@ -79,6 +81,7 @@ Nothing until the review before pushing (after Phase 7) and the AWS account at P
 5. Say "start the build": Claude runs Phases 1–8, committing after each, explaining each in plain words, and stops only for the owner's review before pushing and for AWS at Phase 8.
 
 ## Session log
+- **2026-12-20 (build session 1, cont.):** Phase 8 preparation: `deploy/` (Nginx site, PM2 ecosystem, logrotate, deploy script, step-by-step EC2_SETUP.md), `render.yaml` with its consistency test, `HOST` binding, guide deployment section, interview box and questions 78–83 (83 in total). Fresh-clone rehearsal. Stopped for the owner's review: nothing pushed, no accounts touched.
 - **2026-12-20 (build session 1, cont.):** Phase 7: `/ops` status page, Postman collection (generated, tested), Gulp image step and landing illustration, vendor chunk split, `useOptimistic` delete, README draft and TESTING.md; corrected the Phase 6 test count (171, not 187). 178 server + 96 client tests.
 - **2026-12-20 (build session 1, cont.):** Phase 6: expense splits (pure, property-tested), Expense/Settlement/Balance models, expenses and payments in transactions with rollback and invariant tests, balances + settle-up suggestions, currency lock and leave guard, owner share link with public read-only page, reminder job (trip start + weekly digest, idempotent claims), seeded demo money; client Money tab (budget bar, categories, balances, suggestions, payments), expense dialog with live split preview, payment dialog, share panel, `/share` page, live money events. Event bus now drains on shutdown (found as a flaky "client was closed" in tests). 171 server + 94 client tests; checked in Chrome.
 - **2026-12-20 (build session 1, cont.):** Phase 5: invites (hashed tokens, email + shareable link, preview, accept in a transaction with rollback test), members (roles, leave/remove, atomic last-owner guard), activity log, Socket.io rooms with presence per day, live itinerary events; client socket middleware, presence bar, members panel, activity panel, invite page. 145 server + 77 client tests; owner + editor checked live in two Chrome tabs.

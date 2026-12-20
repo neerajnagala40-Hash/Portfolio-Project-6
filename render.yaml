@@ -1,0 +1,52 @@
+# Render Blueprint: the React site (static, free). The API runs on AWS EC2
+# (deploy/EC2_SETUP.md), not on Render.
+#
+# Two addresses are only known at deploy time and must be filled in here:
+#   API_ORIGIN  the EC2 API over HTTPS, e.g. https://13-201-4-9.sslip.io
+#               (used in VITE_SOCKET_URL, the /api rewrite and the CSP)
+#   the site's own address (Render adds a random suffix to "tripweave"):
+#               goes into CLIENT_URL in the EC2 .env, not here.
+# client/csp.js builds the CSP string; client/tests/render-config.test.js
+# fails the build if this file's CSP, rewrite and socket URL disagree.
+services:
+  - type: web
+    name: tripweave
+    runtime: static
+    rootDir: client
+    # Client tests gate every deploy (they need no server or database).
+    buildCommand: npm ci && npm test && npm run build
+    staticPublishPath: dist
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      # WebSockets can't go through Render's rewrite, so Socket.io connects
+      # to the API directly (CORS on the API allows this site's origin).
+      - key: VITE_SOCKET_URL
+        value: https://API-HOST-PLACEHOLDER.sslip.io
+    routes:
+      # Same-origin /api: the refresh cookie stays first-party (SameSite=Strict).
+      - type: rewrite
+        source: /api/*
+        destination: https://API-HOST-PLACEHOLDER.sslip.io/api/*
+      # Client-side routing: every other path serves the app.
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: Content-Security-Policy
+        value: "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://API-HOST-PLACEHOLDER.sslip.io wss://API-HOST-PLACEHOLDER.sslip.io; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
+      - path: /*
+        name: Permissions-Policy
+        value: camera=(), microphone=(), geolocation=()
+      # Hashed file names: safe to cache for a year.
+      - path: /assets/*
+        name: Cache-Control
+        value: public, max-age=31536000, immutable

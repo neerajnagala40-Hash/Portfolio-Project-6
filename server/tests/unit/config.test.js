@@ -47,6 +47,12 @@ describe('buildConfig', function suite() {
     }
   });
 
+  it('listens on every interface by default, or only on localhost behind Nginx', function host() {
+    assert.equal(buildConfig({}).host, '');
+    assert.equal(buildConfig({ ...PRODUCTION, HOST: '127.0.0.1' }).host, '127.0.0.1');
+    assert.equal(problemsOf({ ...PRODUCTION, HOST: 'example.com' }).length, 1);
+  });
+
   it('refuses short secrets and bad numbers', function bad() {
     const problems = problemsOf({ ...PRODUCTION, JWT_SECRET: 'short', PORT: 'abc', REFRESH_TOKEN_DAYS: '0' });
     assert.equal(problems.length, 3);

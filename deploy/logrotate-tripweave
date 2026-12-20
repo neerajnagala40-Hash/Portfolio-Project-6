@@ -1,0 +1,14 @@
+# Keeps PM2's log files from filling the 8 GB disk. Ubuntu's own logrotate
+# (a system tool, no npm package) runs this daily.
+# Install: sudo cp deploy/logrotate-tripweave /etc/logrotate.d/tripweave
+/home/ubuntu/logs/*.log {
+  daily
+  rotate 14
+  compress
+  delaycompress
+  missingok
+  notifempty
+  # PM2 keeps the file open: copy then empty it instead of moving it.
+  copytruncate
+  su ubuntu ubuntu
+}
