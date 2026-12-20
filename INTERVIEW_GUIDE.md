@@ -3,7 +3,7 @@
 > The code shows **what** exists. This guide records **why**, what was left out, and the trade-offs, so every decision can be explained in an interview.
 > Written **alongside** the code, phase by phase (11 sections from `../Project Interview Guide Checklist for every project.pdf`).
 
-**Progress:** Phase 0 ✅ · Phase 1 ✅ · Phase 2 ✅ · Phase 3 ✅ (all 2026-12-20)
+**Progress:** Phase 0 ✅ · Phase 1 ✅ · Phase 2 ✅ · Phase 3 ✅ · Phase 4 ✅ (all 2026-12-20)
 
 > ### ⏰ Before an interview
 > *(Filled in at deploy: wake the Render site, check the EC2 API's `/healthz`, log in once as the demo owner, keep a second window ready as the demo editor.)*
@@ -94,6 +94,12 @@ Swagger UI at `/api-docs` (spec at `/api-docs.json`), hand-written; a test fails
 | Changing trip dates refuses (409) to drop a day that still has places | Silently deleting planned places because the dates moved would lose someone's work | The user moves those places first; the 409 lists the dates |
 | Moving a place to a day of another trip is a 404 | It would bypass the other trip's permission check | — |
 | Catalogue synced from `data/places.json` at every start-up (upsert by city + name) | A deploy with an edited dataset updates Atlas without the wiping seed script; never touches trips | 200 upserts at start-up (~50 ms) |
+| Open trip normalised in Redux (days and places by id) | One place changes → one entry changes; REST answers and (Phase 5) socket events go through the same reducers | A selector has to group and sort places per day (memoised with `createSelector`) |
+| Versions on every update; older ones ignored by the reducers | Events can arrive out of order; an older one must not undo a newer change | Every model carries a `version` counter |
+| Optimistic moves, reload on failure | The list moves the instant you drop; the server still decides | A refused move flickers back |
+| Native HTML5 drag-and-drop + ↑/↓ + "Move to…" | No drag library allowed; drag alone excludes keyboard and many touch users | Native drag doesn't work on touch screens: the buttons cover them |
+| Avatar shrunk in the browser with `<canvas>` (256 px JPEG) | No image library allowed on the server; phone photos are 3–8 MB, the limit is 1 MB | Relies on the browser decoding the format |
+| Lazy routes (`React.lazy`) | The landing page doesn't download the trip page's code | A brief spinner on first visit to a page |
 | Seed refuses production, needs `--remote` + typing the database name for Atlas | A `.env` pointing at Atlas must never be wiped by accident (P4/P5) | One more step for the live demo |
 
 ## 6. What we didn't use and why
@@ -209,6 +215,7 @@ Times are minutes since midnight in local time (no time-zone library needed).
 ## 10. Challenges and fixes
 | # | Problem | Cause | Fix |
 |---|---|---|---|
+| 5 | Couldn't check the 360 px layout: the browser window wouldn't shrink below 605 px, and the same-origin `<iframe>` trick showed a blank frame | The preview server sends the production CSP, whose `frame-ancestors 'none'` forbids framing (as it should: clickjacking defence) | Ran the layout check against the Vite dev server (no CSP header) in 360/768 px iframes, measuring `scrollWidth` and any element past the edge. Also learned the "has session" hint is per origin (port), while the refresh cookie is per host |
 | 4 | Building the search index for 50 000 places took 1.4 s | Each `add()` spliced into the sorted arrays: O(n) shifting per insert, O(n²) in total | Bulk build: fill the hash maps, then sort each array once (O(n log n)): 152 ms. `add()` keeps the splice for one-off inserts |
 | 3 | Route optimiser up to 16.6 % longer than optimal (test target 15 %) | 2-opt can only reverse stretches; it gets stuck when one stop is simply in the wrong place | Added Or-opt (move a run of 1–3 stops), alternated with 2-opt: worst 8.3 %, optimal in 193/200 random days. The test wasn't loosened |
 | 2 | The catalogue sync logged "200 updated" on every start-up, even with no change | Mongoose's `timestamps` adds `updatedAt` to every upsert, so MongoDB really did modify every row | `timestamps: false` on those bulk updates; the log now says `updated: 0` unless the dataset changed |
@@ -263,4 +270,11 @@ Rated 1 (recall) to 5 (design under constraints).
 | 43 | Settle-up: why heaps, and is it minimal? | 4 | Always pair the biggest debtor with the biggest creditor: ≤ n − 1 payments in O(n log n). The minimum is NP-hard (zero-sum subset partition), so "few", not "fewest" |
 | 44 | How do you make the settle-up deterministic? | 2 | Ties in the heap comparator broken by member id, so the same balances always give the same payments |
 | 45 | Why does the server recompute the route when an editor applies it? | 2 | The server is the source of truth: a client could send any order (or a malicious one); recomputing costs ~4 ms |
+| 46 | Why is the open trip stored normalised (by id) in Redux instead of as the nested JSON the API returns? | 3 | Updating one place is one key, not a search through nested arrays; socket events and REST answers share reducers. Cost: a memoised selector groups places per day |
+| 47 | How does the client handle an event that arrives out of order? | 4 | Every document has a `version`; reducers ignore anything older than what they hold. Without it a late "renamed to A" could overwrite a newer "renamed to B" |
+| 48 | Walk through an optimistic move. What happens if the server refuses? | 3 | Compute the new fractional position locally (same rule as the server), update Redux, send `POST /places/:id/move`; on success take the server's place; on failure show the error and reload the trip, the source of truth |
+| 49 | How did you do drag-and-drop without a library, and keep it accessible? | 3 | HTML5 `draggable` + `dragover`/`drop`; a pure `dropIndex` corrects for the dragged row leaving its slot. ↑/↓ buttons and a "Move to…" select do the same for keyboard and touch, with a live-region announcement |
+| 50 | Why parse money from text instead of `parseFloat(x) * 100`? | 2 | `0.29 * 100` is `28.999999999999996`; splitting the string into whole and fraction parts gives exact integers |
+| 51 | Why do dates render in UTC on the client? | 3 | A trip date is a calendar day at the destination; `new Date('2027-04-14')` shown in New York's local time is the 13th. Formatting with `timeZone: 'UTC'` shows the stored date everywhere |
+| 52 | Where did you use React 19's new hooks? | 2 | `useActionState` + `useFormStatus` for login, register, trip and profile forms (pending state and errors without extra state); `useTransition` so search results render without blocking typing |
 | 27 | How does the catalogue reach production without running the seed? | 3 | Idempotent upsert of the JSON dataset at start-up keyed by (city, name); the wiping seed never runs against Atlas without `--remote` and typing the name |
