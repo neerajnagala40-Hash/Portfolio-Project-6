@@ -2,9 +2,16 @@
 // course tool). A test compares it with the routes Express really has, so a
 // new route without docs (or docs for a removed route) fails the build.
 import config from '../config/index.js';
+import { ROLES, ACTIONS } from '../lib/permissions.js';
+import { CURRENCY_CODES } from '../lib/money.js';
+import { CATEGORIES, PRIORITIES, LIMITS } from '../lib/place-fields.js';
 
 const id = { type: 'string', pattern: '^[a-f0-9]{24}$', example: '6767a1f2c3d4e5f601234567' };
 const date = { type: 'string', format: 'date-time' };
+const dateOnly = { type: 'string', format: 'date', example: '2027-04-14', description: 'A calendar date in the destination' };
+const clock = { type: 'string', pattern: '^\\d{2}:\\d{2}$', example: '09:30' };
+const minor = { type: 'integer', minimum: 0, description: 'Integer minor units (paise, cents; yen have none)', example: 150000 };
+const index = { type: 'integer', minimum: 0, description: 'Where to put it among the day\'s places (0 = first)' };
 
 function ref(name) {
   return { $ref: `#/components/schemas/${name}` };
@@ -20,6 +27,10 @@ function pathParam(name, description) {
 
 const P = {
   userId: pathParam('userId', 'User id'),
+  tripId: pathParam('tripId', 'Trip id'),
+  dayId: pathParam('dayId', 'Day id'),
+  placeId: pathParam('placeId', 'Place id'),
+  catalogPlaceId: pathParam('catalogPlaceId', 'Catalogue entry id'),
   clientHeader: { name: 'X-TripWeave-Client', in: 'header', required: true, schema: { type: 'string', enum: ['1'] }, description: 'CSRF guard: required on the routes that read the refresh cookie' }
 };
 
@@ -57,8 +68,34 @@ const schemas = {
   Error: obj({ error: obj({ code: { type: 'string', example: 'FORBIDDEN' }, message: { type: 'string' }, details: {}, requestId: { type: 'string' } }, ['code', 'message']) }),
   User: obj({ id, name: { type: 'string' }, email: { type: 'string', format: 'email' }, avatarUrl: { type: 'string', nullable: true, example: '/api/users/6767a1f2c3d4e5f601234567/avatar?v=1766200000000' } }),
   Session: obj({ user: ref('User'), accessToken: { type: 'string', description: 'JWT, 15 minutes; send as Authorization: Bearer' }, expiresIn: { type: 'integer', example: 900 } }),
-  UserResponse: obj({ user: ref('User') })
+  UserResponse: obj({ user: ref('User') }),
+  Member: obj({ user: ref('User'), role: { type: 'string', enum: ROLES }, joinedAt: date }),
+  TripSummary: obj({
+    id, title: { type: 'string' }, destination: { type: 'string' }, startDate: dateOnly, endDate: dateOnly,
+    currency: { type: 'string', enum: CURRENCY_CODES }, budgetMinor: minor, memberCount: { type: 'integer' }, version: { type: 'integer' },
+    myRole: { type: 'string', enum: ROLES }, permissions: { type: 'array', items: { type: 'string', enum: ACTIONS } }, createdAt: date, updatedAt: date
+  }),
+  Trip: { allOf: [ref('TripSummary'), obj({ members: { type: 'array', items: ref('Member') }, days: { type: 'array', items: ref('Day') } })] },
+  Day: obj({ id, trip: id, date: dateOnly, title: { type: 'string' }, notes: { type: 'string' }, startTime: clock, endTime: clock, version: { type: 'integer' }, places: { type: 'array', items: ref('Place') } }),
+  Location: obj({ lat: { type: 'number', minimum: -90, maximum: 90 }, lng: { type: 'number', minimum: -180, maximum: 180 } }, ['lat', 'lng']),
+  Hours: obj({ open: clock, close: clock }, ['open', 'close']),
+  PlaceFields: obj({
+    name: { type: 'string', maxLength: LIMITS.nameLength }, category: { type: 'string', enum: CATEGORIES },
+    location: { ...ref('Location'), nullable: true }, durationMinutes: { type: 'integer', minimum: LIMITS.minDuration, maximum: LIMITS.maxDuration },
+    costMinor: minor, openingHours: { ...ref('Hours'), nullable: true, description: 'null = always open. A close before open means past midnight' },
+    priority: { type: 'integer', enum: PRIORITIES, description: '1 must see, 2 would like to, 3 if there is time' },
+    fixedStart: { ...clock, nullable: true, description: 'A booked time the scheduler must keep' }, notes: { type: 'string', maxLength: LIMITS.notesLength }
+  }),
+  Place: { allOf: [ref('PlaceFields'), obj({ id, trip: id, day: id, position: { type: 'number' }, catalogPlace: { ...id, nullable: true }, createdBy: id, version: { type: 'integer' }, createdAt: date, updatedAt: date })] },
+  Reordered: { type: 'array', nullable: true, items: obj({ id, position: { type: 'number' } }), description: 'Set when the whole day was renumbered: every place\'s new position' },
+  CatalogPlace: obj({ id, name: { type: 'string' }, city: { type: 'string' }, country: { type: 'string' }, category: { type: 'string', enum: CATEGORIES }, location: ref('Location'), durationMinutes: { type: 'integer' }, openingHours: { ...ref('Hours'), nullable: true }, costMinor: minor, currency: { type: 'string', enum: CURRENCY_CODES } }),
+  PageMeta: obj({ page: { type: 'integer' }, limit: { type: 'integer' }, total: { type: 'integer' }, pages: { type: 'integer' } })
 };
+
+const tripBody = obj({
+  title: { type: 'string', minLength: 2, maxLength: 80 }, destination: { type: 'string', minLength: 2, maxLength: 80 },
+  startDate: dateOnly, endDate: dateOnly, currency: { type: 'string', enum: CURRENCY_CODES }, budgetMinor: minor
+}, ['title', 'destination', 'startDate', 'endDate', 'currency']);
 
 const avatarUpload = {
   required: true,
@@ -83,6 +120,25 @@ const paths = {
     put: { ...op('Profile', 'Upload my avatar', { okSchema: ref('UserResponse'), errors: [400, 404, 413, 415], description: 'The file type is checked from its bytes, not its name.' }), requestBody: avatarUpload },
     delete: op('Profile', 'Remove my avatar', { okSchema: ref('UserResponse'), errors: [404] })
   },
+  '/trips': {
+    get: op('Trips', 'My trips (with my role)', { okSchema: obj({ trips: { type: 'array', items: ref('TripSummary') } }) }),
+    post: op('Trips', 'Create a trip (you become its owner); one day per date is created with it', { ok: 201, okSchema: obj({ trip: ref('Trip') }), body: tripBody, errors: [409], description: 'At most 30 days. Trip and days are written in one transaction.' })
+  },
+  '/trips/{tripId}': {
+    get: op('Trips', 'A trip with members, days and places', { params: [P.tripId], okSchema: obj({ trip: ref('Trip') }), errors: [404] }),
+    patch: op('Trips', 'Edit a trip (owner, editor)', { params: [P.tripId], okSchema: obj({ trip: ref('Trip') }), body: { ...tripBody, required: [] }, errors: [403, 404, 409], description: 'New dates add empty days and remove days outside the range; a removed day that still has places is a 409 listing those dates.' }),
+    delete: op('Trips', 'Delete a trip with everything in it (owner)', { params: [P.tripId], ok: 204, errors: [403, 404], description: 'One transaction: all or nothing.' })
+  },
+  '/days/{dayId}': { patch: op('Itinerary', 'Edit a day\'s title, notes and time window', { params: [P.dayId], okSchema: obj({ day: ref('Day') }), body: obj({ title: { type: 'string' }, notes: { type: 'string' }, startTime: clock, endTime: clock }), errors: [403, 404] }) },
+  '/days/{dayId}/places': { post: op('Itinerary', 'Add a place to a day (typed in, or from the catalogue)', { params: [P.dayId], ok: 201, okSchema: obj({ place: ref('Place'), reordered: ref('Reordered') }), body: { allOf: [ref('PlaceFields'), obj({ catalogPlaceId: id, index })] }, errors: [403, 404, 409], description: `Name is required unless catalogPlaceId is given (its fields are copied, and anything sent overrides them). At most ${LIMITS.placesPerDay} places a day.` }) },
+  '/places/{placeId}': {
+    patch: op('Itinerary', 'Edit a place', { params: [P.placeId], okSchema: obj({ place: ref('Place') }), body: { allOf: [ref('PlaceFields'), obj({ version: { type: 'integer', description: 'Optional: refuse (409) if the place changed since this version' } })] }, errors: [403, 404, 409], description: 'A 409 carries details.current: the latest place.' }),
+    delete: op('Itinerary', 'Remove a place', { params: [P.placeId], ok: 204, errors: [403, 404] })
+  },
+  '/places/{placeId}/move': { post: op('Itinerary', 'Move a place within its day or to another day of the trip', { params: [P.placeId], okSchema: obj({ place: ref('Place'), from: id, reordered: ref('Reordered') }), body: obj({ dayId: id, index }, ['index']), errors: [403, 404, 409], description: 'Usually writes one document (fractional position).' }) },
+  '/catalog/cities': { get: op('Catalogue', 'Cities in the places dataset', { okSchema: obj({ cities: { type: 'array', items: obj({ city: { type: 'string' }, country: { type: 'string' }, places: { type: 'integer' }, center: ref('Location') }) } }) }) },
+  '/catalog/places': { get: op('Catalogue', 'Browse the places dataset', { params: [{ name: 'city', in: 'query', schema: { type: 'string' } }, { name: 'category', in: 'query', schema: { type: 'string', enum: CATEGORIES } }, { name: 'page', in: 'query', schema: { type: 'integer', minimum: 1 } }, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100, default: 50 } }], okSchema: obj({ places: { type: 'array', items: ref('CatalogPlace') }, meta: ref('PageMeta') }), errors: [400] }) },
+  '/catalog/places/{catalogPlaceId}': { get: op('Catalogue', 'One catalogue entry', { params: [P.catalogPlaceId], okSchema: obj({ place: ref('CatalogPlace') }), errors: [404] }) },
   '/users/{userId}/avatar': {
     get: {
       ...op('Profile', 'A user\'s avatar (public: used in <img src>)', { auth: false, params: [P.userId], errors: [404] }),
@@ -102,7 +158,7 @@ export function buildOpenApiSpec() {
         + 'Errors always look like `{ "error": { "code", "message", "details?" } }`. Money is always an integer in minor units (paise, cents).'
     },
     servers: [{ url: `${config.appUrl}/api` }],
-    tags: ['Auth', 'Profile', 'Meta'].map(function tag(name) { return { name }; }),
+    tags: ['Auth', 'Profile', 'Trips', 'Itinerary', 'Catalogue', 'Meta'].map(function tag(name) { return { name }; }),
     components: {
       securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
       schemas

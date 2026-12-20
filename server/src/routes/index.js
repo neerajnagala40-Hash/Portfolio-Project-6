@@ -9,6 +9,7 @@ import { createLoginLimiter } from '../middleware/login-limiter.js';
 import { CLIENT_HEADER } from '../middleware/require-client-header.js';
 import { createAuthRouter } from './auth-routes.js';
 import { createProfileRouter, createPublicUserRouter } from './profile-routes.js';
+import { createTripRouter, createCatalogRouter } from './trip-routes.js';
 
 export function corsOptions() {
   return {
@@ -53,6 +54,8 @@ export function createApiRouter({ loginLimiter = createLoginLimiter() } = {}) {
 
   router.use(authenticate);
   mount('', createProfileRouter());
+  mount('', createTripRouter());
+  mount('', createCatalogRouter());
 
   router.use(notFound);
   return router;

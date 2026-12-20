@@ -6,6 +6,7 @@ import logger from './config/logger.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
 import { createApp } from './app.js';
 import { verifyEmailTransport } from './services/email.js';
+import { syncCatalog } from './services/catalog.js';
 
 async function start() {
   try {
@@ -13,6 +14,15 @@ async function start() {
   } catch (error) {
     logger.error(error.name === 'ReplicaSetError' ? error.message : 'Could not connect to MongoDB. Is it running, and is MONGODB_URI right?', { error: error.message });
     process.exit(1);
+  }
+
+  try {
+    const catalog = await syncCatalog();
+    logger.info('Places catalogue ready', catalog);
+  } catch (error) {
+    // The app still works without a fresh catalogue (trips, expenses), so
+    // this is logged loudly but doesn't stop start-up.
+    logger.error('Could not sync the places catalogue', { error: error.message });
   }
 
   const app = createApp();
