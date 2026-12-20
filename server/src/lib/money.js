@@ -25,3 +25,11 @@ export function isAmountMinor(value) {
 export function minorDigits(code) {
   return CURRENCIES[code];
 }
+
+// 125050, 'INR' → "₹1,250.50" for emails and activity lines. Division is
+// for display only; nothing is ever stored or summed as a float.
+export function formatMinor(amountMinor, currency, locale = 'en-IN') {
+  const digits = minorDigits(currency);
+  return new Intl.NumberFormat(locale, { style: 'currency', currency, minimumFractionDigits: digits, maximumFractionDigits: digits })
+    .format(amountMinor / 10 ** digits);
+}

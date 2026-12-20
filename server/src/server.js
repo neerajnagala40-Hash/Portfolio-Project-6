@@ -1,5 +1,6 @@
 // Production entry point: connect to MongoDB, then start listening.
 // The database comes first so the app never accepts requests it can't serve.
+import appEvents from './services/events.js';
 import http from 'node:http';
 import config from './config/index.js';
 import logger from './config/logger.js';
@@ -10,6 +11,7 @@ import { syncCatalog } from './services/catalog.js';
 import { rebuildSearchIndex } from './services/search-index.js';
 import { registerListeners } from './services/listeners.js';
 import { attachSockets, detachSockets } from './sockets/index.js';
+import { startReminderJob, stopReminderJob } from './services/reminder-job.js';
 
 async function start() {
   try {
@@ -38,6 +40,7 @@ async function start() {
 
   server.listen(config.port, function onListening() {
     logger.info(`TripWeave API listening on ${config.appUrl} (${config.env})`);
+    startReminderJob();
   });
 
   // PM2 (reload/stop) and Render both send SIGINT/SIGTERM before stopping the
@@ -47,8 +50,11 @@ async function start() {
     logger.info(`${signal} received, shutting down`);
     // Closing Socket.io first ends the long-lived connections, which would
     // otherwise keep server.close() waiting.
+    stopReminderJob();
     detachSockets();
     server.close(async function onClosed() {
+      // Activity rows and emails started by the last requests finish first.
+      await appEvents.drain();
       await disconnectDatabase();
       process.exit(0);
     });

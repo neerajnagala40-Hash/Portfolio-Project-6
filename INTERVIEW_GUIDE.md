@@ -34,7 +34,7 @@ Nginx on EC2 (HTTPS, WebSocket upgrade)  →  PM2 (1 process)  →  Node/Express
 - **Replica-set check at start-up** (Phase 1): the database module asks MongoDB `hello`; no `setName` → the app stops with instructions, instead of failing later at the first transaction.
 
 ## 3. Database design
-**Collections so far (Phases 1–2):**
+**Collections (Phases 1–6):**
 | Collection | Key fields | Indexes / why |
 |---|---|---|
 | `users` | name, email, password (bcrypt hash, `select: false`), avatar `{ fileId, contentType, updatedAt }` | unique `email`: the database, not only the code, refuses a second account |
@@ -46,6 +46,11 @@ Nginx on EC2 (HTTPS, WebSocket upgrade)  →  PM2 (1 process)  →  Node/Express
 | `catalogplaces` | the 200-place dataset: name, city, country, category, location, duration, hours, costMinor, currency | unique `{ city, name }` |
 | `invites` (Phase 5) | trip, email, role, tokenHash (SHA-256), invitedBy, expiresAt | unique `tokenHash`; unique `{ trip, email }` (re-inviting replaces the link); TTL on `expiresAt` |
 | `activities` (Phase 5) | trip, actor, actorName (at the time), type, summary, data | `{ trip, createdAt: -1, _id: -1 }`: the log newest first, with a stable tie-break for cursor paging |
+| `expenses` (Phase 6) | trip, description, amountMinor, category, date, paidBy, splitMode, **shares `[{ user, amountMinor, weight, requestedMinor }]`** (computed, stored), version | `{ trip, date: -1, createdAt: -1 }` for the list |
+| `settlements` (Phase 6) | trip, from, to, amountMinor, note | `{ trip, createdAt: -1 }` |
+| `balances` (Phase 6) | trip, user, netMinor, paidMinor, shareMinor | unique `{ trip, user }`; **invariant: a trip's `netMinor` values sum to zero** |
+| `trips` additions (Phase 6) | `share { tokenHash, createdAt }`, `remindersSent` (e.g. `start:2027-04-14`) | partial unique index on `share.tokenHash` (only trips that have a link) |
+| `users` addition (Phase 6) | `digestSentFor` (ISO week, e.g. `2027-W15`) | — (makes the weekly digest idempotent) |
 
 **Modelling choices:**
 - **Members embedded in the trip**, not a separate collection: at most 20, always needed with the trip (every permission check), and a role change is one atomic document update.
@@ -54,7 +59,9 @@ Nginx on EC2 (HTTPS, WebSocket upgrade)  →  PM2 (1 process)  →  Node/Express
 - **Dates are strings, times are minutes.** A trip day is a calendar date in the destination, not an instant; a `Date` would shift with the reader's time zone. `"2027-04-14"` compares correctly as text and arithmetic runs in UTC (every UTC day is 24 h, DST can't bite; tested across the March DST change). Opening hours and the day window are minutes since midnight in local time, which is all the scheduler needs. No date library (not allowed).
 - **Money as integer minor units** (`budgetMinor`, `costMinor`), with ISO 4217 digits per currency (JPY has none). Validated as safe integers.
 - **Version fields** on trip, day and place: bumped on every change; a place edit may send the version it saw and gets a 409 with the current copy if someone saved first (atomic `findOneAndUpdate({ _id, version })`).
-- **Transactions so far:** creating a trip (trip + its days), changing dates (trip + added days + removed days), deleting a trip (trip + days + places + invites + activity), **accepting an invite** (add member + delete invite + activity row; a test forces a failure after the member was added and checks that nothing, not even the version bump, was kept).
+- **Transactions:** creating a trip (trip + its days), changing dates (trip + added days + removed days), deleting a trip (trip + days + places + invites + activity + expenses + settlements + balances), **every expense and payment** (the expense, each affected person's balance row via one `bulkWrite` of `$inc` upserts, and the activity line; an edit undoes the old effect and applies the new one in the same write), **accepting an invite** (add member + delete invite + activity row; a test forces a failure after the member was added and checks that nothing, not even the version bump, was kept).
+- **Running balances, not recomputed ones (B3).** Reading balances is one indexed query instead of re-adding every expense; the price is keeping them in step, which is exactly what the transaction guarantees. A test runs 40 random adds, edits, deletes and payments and after each one recounts from scratch: running = recount, and the sum is zero.
+- **Shares stored with the expense.** Editing or deleting must undo *exactly* what was applied, even if member order or the split rule changes later, so the computed amounts are saved, not recomputed.
 - **Guards inside the update's filter** instead of a read-then-write check: the member limit (`'members.19': { $exists: false }`) and "another owner still exists" (`$elemMatch` on owners other than the target). Two requests racing for the last seat, or two owners demoting each other, can't both pass, because MongoDB checks the filter and applies the update as one atomic step on that document (both races are tested).
 
 **Replica set and transactions.** A *replica set* is a group of MongoDB servers holding the same data: one primary takes writes, secondaries copy its operation log (oplog). Multi-document **transactions** are built on that machinery, so MongoDB only allows them on a replica set (or sharded cluster), never on a standalone server. Atlas is always a replica set. Locally I converted the Homebrew MongoDB into a one-member replica set (`replSetName: rs0` + `rs.initiate()`), so development and tests run exactly the same transaction code as production.
@@ -89,6 +96,12 @@ Swagger UI at `/api-docs` (spec at `/api-docs.json`), hand-written; a test fails
 | GET · DELETE | `/api/me/invites` · `/api/invites/:id` | signed in | invites for my address / decline |
 | PATCH, DELETE | `/api/trips/:tripId/members/:userId` | owner / self or owner | change role / remove or leave (last owner protected) |
 | GET | `/api/trips/:tripId/activity?before=` | view | the log, cursor-paged |
+| GET, POST | `/api/trips/:tripId/expenses` | view / owner, editor | list + totals by category (aggregation) / record (transaction), answers with new balances |
+| PATCH, DELETE | `/api/expenses/:expenseId` | owner, editor | edit (optional `version`) / delete; both undo the old effect |
+| GET | `/api/trips/:tripId/balances` | view | balances, settle-up suggestions (§7.4), recent payments |
+| POST · DELETE | `/api/trips/:tripId/settlements` · `/api/settlements/:id` | owner, editor | record a payment made outside the app / remove it |
+| GET, POST, DELETE | `/api/trips/:tripId/share` | owner | link status / new link (old one dies) / turn off |
+| POST | `/api/share/view` | public (token) | the read-only itinerary: no names, ids, emails or money; `X-Robots-Tag: noindex` |
 
 **Socket.io (Phase 5):** handshake `auth: { token }` (same JWT); `trip:join` (membership re-checked in the database, ack `{ ok, users }`), `trip:leave`, `presence:day`. Server → client: `trip:event` (every change with full objects + versions, skipping the sender's socket), `activity:created`, `presence` (who, and which days their tabs show), `trip:members`, `trips:changed` (my own membership), `trip:deleted`.
 
@@ -122,6 +135,13 @@ Swagger UI at `/api-docs` (spec at `/api-docs.json`), hand-written; a test fails
 | Day in view via `IntersectionObserver`, debounced 400 ms | The browser's own API, no scroll listeners; scrolling past five days sends one update | "Looking at" means "most visible", not "clicked" |
 | Removed members leave the room at once (server-side `leave`) | Otherwise their open tab would keep receiving changes until it reconnects | Needs the user room (`user:<id>`) to find their sockets |
 | Activity log cursor-paged (`before=<id>`) | New rows arrive constantly; page numbers would repeat or skip rows | No "jump to page 7" |
+| Integer minor units + "remainder to the first members" | ₹100 ÷ 3 has no exact answer; floats hide the leftover paisa and totals drift. Giving the 1-unit leftovers to members in member order makes shares always sum to the total and the result reproducible | One person pays 1 paisa more (shown in the preview before saving) |
+| A balance row per person, updated inside the expense's transaction | O(1) reads; can never disagree with the expenses because they commit together | Writes touch more documents; correctness depends on every money write going through `applyEffects` (one function, tested) |
+| Currency locked once money is recorded | Switching EUR → INR would silently turn €50 into ₹50 | Wrong currency means deleting the expenses first (409 explains) |
+| Leaving / removing someone with a non-zero balance refused | Their debt would become unsettleable from inside the app | They settle up first |
+| Share token in the URL fragment, sent in a POST body | Fragments never reach servers; bodies aren't logged; a path token would sit in Nginx and Render logs | Spec said `/share/:token`; links look less "clean" |
+| Reminder job on `setTimeout`, claim before send | No scheduler library allowed; EC2 never sleeps. An atomic "add the key if missing" claim means two runs or a restart can't send twice | At most once: an email that fails after the claim isn't retried (logged instead) |
+| Shutdown waits for listener work (`appEvents.drain()`) | Activity rows are written just after the response; a PM2 reload mid-write would lose them | Shutdown can take up to 5 s longer |
 | Seed refuses production, needs `--remote` + typing the database name for Atlas | A `.env` pointing at Atlas must never be wiped by accident (P4/P5) | One more step for the live demo |
 
 ## 6. What we didn't use and why
@@ -214,12 +234,27 @@ Times are minutes since midnight in local time (no time-zone library needed).
 
 **Tests:** worked example; largest matched first; invalid input (non-integers, non-zero sum); **property test on 300 random groups**: every balance reaches zero, ≤ n − 1 payments, all positive integers, nobody pays themselves; determinism regardless of input order.
 
+### 7.5 Splitting an expense: largest-remainder style rounding (`lib/splits.js`)
+**Problem.** Divide an integer total between people (equally, by weights, or by typed amounts) so that every share is a whole number of minor units and the shares add up to the total exactly.
+
+**Why this approach.** Floor every ideal share, then hand the leftover units out one at a time to participants in member order (skipping anyone with 0 shares). Leftover < number of people, so nobody gets more than 1 unit extra. Simpler than distributing by largest fractional remainder, and deterministic, which matters because the client preview must agree with the server.
+
+**Worked example.** €10.00 = 1000 cents between Ann (2 shares), Ben (1), Cy (1): ideal 500, 250, 250 → floors sum to 1000, no leftover. €1.01 between Cy (0), Ann (1), Ben (1): floors 0, 50, 50 = 100; one leftover → skip Cy → Ann gets 51. Equal ₹100.00 between 3: 3334, 3333, 3333.
+
+**Complexity.** O(n) time and space for n ≤ 20 people.
+
+**What it doesn't guarantee.** It isn't "fair" to the paisa over many expenses: the first member always takes the leftover unit. Fine at one unit per expense; a product with thousands of expenses might rotate who gets it.
+
+**Tests:** examples above; bad input (zero, floats, duplicates, unknown mode, all-zero weights, exact amounts that don't add up); **property test, 2,000 random cases**: sums equal the total, equal shares differ by at most 1, nobody with 0 shares pays, each share within n units of its ideal. The client's preview has the same examples in its own test.
+
 ### Also used
 - **Hashing** for tokens: SHA-256 of 32 random bytes (§5).
 - **Map** with insertion order in the login limiter: evicts the oldest key first.
 - **Map(userId → role)** per request for O(1) permission checks.
 - **Grouping by Map** when building a trip view: places grouped by day in O(n).
 - **Fractional positions** (midpoints, renumbering when precision runs out).
+- **Map of balance deltas** per expense (`user → { net, paid, share }`): undo = negate, edit = undo + apply, combined into one `bulkWrite`.
+- **ISO week numbers by hand** (Thursday rule) for the digest key, tested across year boundaries (`2027-01-03` is in `2026-W53`).
 - **Map of Maps** for presence (trip → user → sockets → day): join/leave O(1), one person with several tabs counted once.
 
 ## 8. Security, testing and deployment
@@ -229,17 +264,23 @@ Times are minutes since midnight in local time (no time-zone library needed).
 
 **Phase 5 tests:** invites (hash stored, preview, wrong address 403, replaced links, double accept, rollback, member-limit race), members (roles, last owner, demotion race, leave/remove), activity paging, and real Socket.io clients (auth, room membership, broadcast skips sender and strangers, presence with days, removed member kicked, trip deleted). 145 server tests, 77 client tests.
 
+**Phase 6 tests:** split rules + 2,000-case property test, money endpoints (permissions, modes, refusals, floats refused), **forced rollback** half-way through recording an expense (nothing saved: expense, balances, activity), edit with version conflict, settle-up flow to zero, the 40-step random invariant test, currency lock and leave guard, category totals and cascade delete, share link (owner only, hashed, nothing leaks, regenerate/turn off), reminders (start window, idempotent, concurrent runs send once, demo addresses skipped, weekly digest per ISO week). Client: split preview, expense form, money slice (live events, stale versions). 187 server tests, 94 client tests.
+
 **Deployment:** Phase 8.
 
 ## 9. Known limitations and scaling
 - Login-attempt counters are in memory: they reset on restart and aren't shared between processes. Fine for one PM2 process (B14); several would need a shared store (Redis).
 - Access tokens can't be revoked before they expire (15 min).
 - Dataset hours and prices are approximate and fixed per place (no seasons, no weekly closing days). A real product would pull them from a places API.
+- Reminders are at most once: an email that fails after its claim is logged, not retried. Reminders and presence assume one process (B14); two processes would need a lock (the claim already makes duplicates impossible, but timers would double the work).
+- Payments are only recorded: nothing checks that money actually moved.
 - Without a `version`, place edits are last-write-wins (the client sends the version once Phase 5's live editing is in).
 
 ## 10. Challenges and fixes
 | # | Problem | Cause | Fix |
 |---|---|---|---|
+| 8 | The weekly-digest test said "same week" for a run two days later and failed | I picked Sunday 11 April 2027 as "now"; ISO weeks start on Monday, so Tuesday was already the next week. The code was right, the test's assumption was wrong | Rewrote the test around the real boundary: same week an hour later, new week on Monday, still that week on Tuesday. A unit test now pins Sunday/Monday and year-boundary weeks |
+| 7 | Tests passed but printed `MongoClientClosedError` now and then | The activity line is written by a listener just *after* the response; the test closed the database while that write was still running. In production the same race would lose an activity row on every PM2 reload | The event bus tracks running listener work; `drain()` waits for it (max 5 s) before the database closes, in tests and in the real shutdown |
 | 6 | The activity panel dropped a line that had arrived live just before the first page loaded | The merge kept "page rows not already known" first and then "known rows not in the page"; a live row that was also in the page ended up in neither | Rewrote the merge: live rows not in the page stay on top, then the page. Found by the client unit test written for exactly that race, before any manual testing |
 | 5 | Couldn't check the 360 px layout: the browser window wouldn't shrink below 605 px, and the same-origin `<iframe>` trick showed a blank frame | The preview server sends the production CSP, whose `frame-ancestors 'none'` forbids framing (as it should: clickjacking defence) | Ran the layout check against the Vite dev server (no CSP header) in 360/768 px iframes, measuring `scrollWidth` and any element past the edge. Also learned the "has session" hint is per origin (port), while the refresh cookie is per host |
 | 4 | Building the search index for 50 000 places took 1.4 s | Each `add()` spliced into the sorted arrays: O(n) shifting per insert, O(n²) in total | Bulk build: fill the hash maps, then sort each array once (O(n log n)): 152 ms. `add()` keeps the splice for one-off inserts |
@@ -312,3 +353,16 @@ Rated 1 (recall) to 5 (design under constraints).
 | 58 | What happens to events sent while a client was offline? | 3 | They're lost (Socket.io doesn't queue them). On reconnect the middleware reloads the open trip; versions make the merge safe. Trade-off: one full reload per reconnect |
 | 59 | Why keep presence in memory, and what breaks with two server processes? | 5 | One PM2 process (B14): a Map of Maps is fast and simple. With two processes each would know only its own sockets and broadcasts wouldn't reach the other's clients: you'd need the Redis adapter (not allowed) or sticky sessions plus a shared store |
 | 60 | Why a Redux middleware for the socket instead of a hook in the trip page? | 3 | The connection outlives pages (sign-in to sign-out), and every message becomes an ordinary action handled by reducers, so it's testable with a fake socket (done) |
+| 61 | Why store money as integer minor units? | 1 | Floats can't represent 0.1 exactly; sums drift. Integers add exactly; the currency says how many digits (JPY 0) |
+| 62 | ₹100 split three ways: what does each person pay, and why that way? | 2 | 33.34, 33.33, 33.33: floor each share, give the leftover paisa to the first member. Always sums to the total, same answer every time, and the preview shows it before saving |
+| 63 | Why keep a balance document per person instead of computing balances from expenses on every read? | 3 | One indexed read instead of re-adding everything; the cost is keeping them in step, which the transaction guarantees. Trade-off: more writes per expense |
+| 64 | How do you know the running balances are never wrong? | 4 | A test runs 40 random adds/edits/deletes/payments and after each recounts from the raw expenses and settlements: equal, and the sum is zero. Plus the forced-rollback test |
+| 65 | What exactly happens in the database when someone edits an expense? | 4 | In one transaction: re-read it, check the version, compute the old effect negated plus the new effect per person, save the expense, one `bulkWrite` of `$inc` upserts, write the activity line. After commit: broadcast with the new balances |
+| 66 | Why can't the trip's currency change once there are expenses? | 2 | Amounts are stored as numbers in the trip's currency; changing the label would silently turn €50 into ₹50. Converting would need exchange rates at each expense's date |
+| 67 | Is settle-up's answer the minimum number of payments? | 3 | No: at most n − 1 (greedy with two max-heaps). The true minimum is a subset-sum style, NP-hard problem; the UI says "the fewest we could find" |
+| 68 | How do you send reminders without a scheduler library, and never twice? | 4 | A `setTimeout` loop (unref'd, hourly). Before sending, an atomic update adds the reminder's key only if missing (`$ne` in the filter); only the run that changed the document sends. Two runs or a restart can't both win. Tested with two concurrent runs |
+| 69 | Why is that "at most once" and not "exactly once"? | 5 | The claim and the email can't be one atomic step (the email is outside the database). Claim-then-send risks a lost email; send-then-claim risks duplicates. For reminders a missed one is better than spam. Exactly-once would need an outbox with delivery receipts |
+| 70 | What does the public share link protect, and how? | 3 | 32 random bytes; only the SHA-256 is stored, so a database leak doesn't reveal working links; regenerating kills the old one. The response has no names, ids, emails or money, and is `noindex` |
+| 71 | Why put the share token after `#` instead of in the path? | 3 | Browsers never send the fragment to the server, and the page sends it in a POST body, so it can't end up in Nginx, Render or app logs, or in a `Referer` header |
+| 72 | The digest says "once per week". Which week, and why does that need care? | 3 | ISO weeks (Monday start, week 1 has the first Thursday) computed by hand in UTC; around New Year a date can belong to the previous year's week 53. Unit-tested at the boundaries |
+| 73 | Your tests printed `MongoClientClosedError` but passed. What was it and why did it matter for production? | 4 | Listener work (activity rows) still running after the response when the database closed. The same race would drop rows during a PM2 reload. Fix: track listener promises and `drain()` before disconnecting |

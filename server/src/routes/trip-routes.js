@@ -9,6 +9,10 @@ import * as days from '../controllers/days-controller.js';
 import * as places from '../controllers/places-controller.js';
 import * as catalog from '../controllers/catalog-controller.js';
 import * as planning from '../controllers/planning-controller.js';
+import * as expenses from '../controllers/expenses-controller.js';
+import * as moneyRules from '../validators/money-validators.js';
+import * as share from '../controllers/share-controller.js';
+import { tokenRules } from '../validators/collab-validators.js';
 
 export function createTripRouter() {
   const router = express.Router();
@@ -27,6 +31,24 @@ export function createTripRouter() {
   router.patch('/places/:placeId', rules.updatePlaceRules, rejectInvalid, access('place', 'itinerary.edit'), places.update);
   router.post('/places/:placeId/move', rules.movePlaceRules, rejectInvalid, access('place', 'itinerary.edit'), places.move);
   router.delete('/places/:placeId', rules.placeIdRules, rejectInvalid, access('place', 'itinerary.edit'), places.remove);
+
+  router.get('/trips/:tripId/expenses', moneyRules.listExpensesRules, rejectInvalid, access('trip', 'expenses.view'), expenses.list);
+  router.post('/trips/:tripId/expenses', moneyRules.createExpenseRules, rejectInvalid, access('trip', 'expenses.edit'), expenses.create);
+  router.patch('/expenses/:expenseId', moneyRules.updateExpenseRules, rejectInvalid, access('expense', 'expenses.edit'), expenses.update);
+  router.delete('/expenses/:expenseId', moneyRules.expenseIdRules, rejectInvalid, access('expense', 'expenses.edit'), expenses.remove);
+  router.get('/trips/:tripId/balances', moneyRules.balancesRules, rejectInvalid, access('trip', 'expenses.view'), expenses.balances);
+  router.post('/trips/:tripId/settlements', moneyRules.createSettlementRules, rejectInvalid, access('trip', 'expenses.edit'), expenses.createSettlement);
+  router.get('/trips/:tripId/share', rules.tripIdRules, rejectInvalid, access('trip', 'share.manage'), share.get);
+  router.post('/trips/:tripId/share', rules.tripIdRules, rejectInvalid, access('trip', 'share.manage'), share.create);
+  router.delete('/trips/:tripId/share', rules.tripIdRules, rejectInvalid, access('trip', 'share.manage'), share.revoke);
+  router.delete('/settlements/:settlementId', moneyRules.settlementIdRules, rejectInvalid, access('settlement', 'expenses.edit'), expenses.removeSettlement);
+  return router;
+}
+
+// Before authentication: the public itinerary behind a share link.
+export function createPublicShareRouter() {
+  const router = express.Router();
+  router.post('/share/view', tokenRules, rejectInvalid, share.view);
   return router;
 }
 

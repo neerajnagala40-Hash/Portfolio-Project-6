@@ -85,6 +85,9 @@ export const CONTRAST_PAIRS = [
   [colors.focus, colors.column, 3, 'focus ring on day columns'],
   [colors.focus, colors.bg, 3, 'focus ring on page'],
   [colors.text, colors.accent, 4.5, 'text on the accent (route stops)'],
+  [colors.primary, colors.column, 3, 'budget bar: on track'],
+  [colors.warning, colors.column, 3, 'budget bar: close to the budget'],
+  [colors.danger, colors.column, 3, 'budget bar: over budget'],
   ...Object.entries(categoryColors).map(function category([name, pair]) { return [pair.fg, pair.bg, 4.5, `category ${name}`]; }),
   ...Object.entries(priorityColors).map(function priority([name, pair]) { return [pair.fg, pair.bg, 4.5, `priority ${name}`]; })
 ];

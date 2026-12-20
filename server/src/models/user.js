@@ -15,11 +15,14 @@ const userSchema = new mongoose.Schema({
     fileId: { type: mongoose.Schema.Types.ObjectId, default: null },
     contentType: { type: String, default: null },
     updatedAt: { type: Date, default: null }
-  }
+  },
+  // The ISO week of the last "unsettled balances" digest ("2027-W02"), so a
+  // restart or a second run in the same week never sends it twice (B13).
+  digestSentFor: { type: String, default: null }
 }, { timestamps: true });
 
 userSchema.plugin(passwordPlugin);
-userSchema.plugin(toJsonPlugin);
+userSchema.plugin(toJsonPlugin, { hide: ['digestSentFor'] });
 
 userSchema.methods.avatarUrl = function avatarUrl() {
   if (!this.avatar || !this.avatar.fileId) return null;

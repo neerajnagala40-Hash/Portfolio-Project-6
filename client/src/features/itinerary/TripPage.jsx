@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useDispatch, useSelector } from 'react-redux';
 import styled from 'styled-components';
 import { Page, PageHeader, Badge, Row } from '../../components/Layout.jsx';
@@ -19,6 +19,8 @@ import PresenceBar from '../collab/PresenceBar.jsx';
 import MembersPanel from '../collab/MembersPanel.jsx';
 import ActivityPanel from '../collab/ActivityPanel.jsx';
 import { selectPresence } from '../collab/collabSlice.js';
+import MoneyTab from '../money/MoneyTab.jsx';
+import SharePanel from '../money/SharePanel.jsx';
 import { selectCurrentUser } from '../auth/authSlice.js';
 import { dayFocused } from '../../app/socketMiddleware.js';
 import {
@@ -50,6 +52,59 @@ const Days = styled.div`
 
 const ROLE_TEXT = { owner: 'Owner', editor: 'Editor', viewer: 'Viewer' };
 
+const TabList = styled.div`
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid ${function border(p) { return p.theme.colors.border; }};
+  margin: 8px 0 16px;
+  button {
+    min-height: 44px;
+    padding: 8px 16px;
+    border: 0;
+    border-bottom: 3px solid transparent;
+    background: none;
+    font: inherit;
+    font-weight: 600;
+    color: ${function muted(p) { return p.theme.colors.textMuted; }};
+    cursor: pointer;
+  }
+  button[aria-selected='true'] {
+    color: ${function text(p) { return p.theme.colors.primaryHover; }};
+    border-bottom-color: ${function primary(p) { return p.theme.colors.primary; }};
+  }
+`;
+
+const TABS = [['plan', 'Plan'], ['money', 'Money']];
+
+// The WAI-ARIA tabs pattern: one tab stop for the whole list, arrow keys
+// move between tabs, and the panel is labelled by its tab.
+function Tabs({ current, onChange }) {
+  function handleKeyDown(event) {
+    const index = TABS.findIndex(function same([id]) { return id === current; });
+    let next = null;
+    if (event.key === 'ArrowRight') next = (index + 1) % TABS.length;
+    if (event.key === 'ArrowLeft') next = (index - 1 + TABS.length) % TABS.length;
+    if (event.key === 'Home') next = 0;
+    if (event.key === 'End') next = TABS.length - 1;
+    if (next === null) return;
+    event.preventDefault();
+    onChange(TABS[next][0]);
+    document.getElementById(`tab-${TABS[next][0]}`).focus();
+  }
+  return (
+    <TabList role="tablist" aria-label="Trip sections" onKeyDown={handleKeyDown}>
+      {TABS.map(function tab([id, label]) {
+        const selected = id === current;
+        return (
+          <button key={id} id={`tab-${id}`} type="button" role="tab" aria-selected={selected} aria-controls={`panel-${id}`} tabIndex={selected ? 0 : -1} onClick={function choose() { onChange(id); }}>
+            {label}
+          </button>
+        );
+      })}
+    </TabList>
+  );
+}
+
 export default function TripPage() {
   const { tripId } = useParams();
   const dispatch = useDispatch();
@@ -64,7 +119,14 @@ export default function TripPage() {
   const present = useSelector(function presentHere(state) { return selectPresence(state, tripId); });
   const accessLost = useSelector(function lost(state) { return state.itinerary.accessLost; });
   const daysRef = useRef(null);
-  useDocumentTitle(trip ? trip.title : 'Trip');
+  // The open tab lives in the URL (?tab=money), so it survives a reload and
+  // the weekly balances email can link straight to it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get('tab') === 'money' ? 'money' : 'plan';
+  const changeTab = useCallback(function change(next) {
+    setSearchParams(next === 'plan' ? {} : { tab: next }, { replace: true });
+  }, [setSearchParams]);
+  useDocumentTitle(trip ? `${trip.title}${tab === 'money' ? ' · Money' : ''}` : 'Trip');
 
   const [placeDialog, setPlaceDialog] = useState(null);
   const [editingDay, setEditingDay] = useState(null);
@@ -83,6 +145,7 @@ export default function TripPage() {
   const dayCount = days.length;
   useEffect(function watchVisibleDay() {
     const container = daysRef.current;
+    if (tab !== 'plan') return undefined;
     if (!container || dayCount === 0 || typeof IntersectionObserver === 'undefined') return undefined;
     const ratios = new Map();
     let timer = null;
@@ -99,7 +162,7 @@ export default function TripPage() {
     }, { threshold: [0, 0.25, 0.5, 0.75, 1] });
     for (const section of container.querySelectorAll('[data-day-id]')) observer.observe(section);
     return function stop() { clearTimeout(timer); observer.disconnect(); };
-  }, [dispatch, dayCount]);
+  }, [dispatch, dayCount, tab]);
 
   // dayId → who (other than me) is looking at it.
   const viewersByDay = useMemo(function group() {
@@ -122,6 +185,7 @@ export default function TripPage() {
   const canManage = Boolean(trip) && hasPermission(trip.permissions, 'members.manage');
   const canUpdate = Boolean(trip) && hasPermission(trip.permissions, 'trip.update');
   const canDelete = Boolean(trip) && hasPermission(trip.permissions, 'trip.delete');
+  const canShare = Boolean(trip) && hasPermission(trip.permissions, 'share.manage');
   const currency = trip ? trip.currency : 'INR';
 
   // Labels for "Move to…" and "Add to": computed once per days change.
@@ -247,7 +311,14 @@ export default function TripPage() {
       </PageHeader>
       <PresenceBar users={present} meId={me ? me.id : null} dayLabels={dayLabels} />
       {!canEdit && <Alert tone="info">You can view this trip. Ask an owner to make you an editor to change it.</Alert>}
-      <Layout>
+      <Tabs current={tab} onChange={changeTab} />
+      {tab === 'money' && (
+        <div role="tabpanel" id="panel-money" aria-labelledby="tab-money">
+          <MoneyTab trip={trip} meId={me ? me.id : null} />
+        </div>
+      )}
+      {tab === 'plan' && (
+      <Layout role="tabpanel" id="panel-plan" aria-labelledby="tab-plan">
         <Days ref={daysRef}>
           {days.map(function day(d, i) {
             return (
@@ -275,9 +346,11 @@ export default function TripPage() {
         <aside>
           <SearchPanel destination={trip.destination} days={dayOptions} canEdit={canEdit} />
           <MembersPanel trip={trip} meId={me ? me.id : null} canManage={canManage} />
+          {canShare && <SharePanel tripId={trip.id} />}
           <ActivityPanel tripId={trip.id} />
         </aside>
       </Layout>
+      )}
 
       <PlaceDialog open={Boolean(placeDialog)} onClose={closePlaceDialog} dayId={placeDialog && placeDialog.dayId} place={placeDialog && placeDialog.place} currency={currency} />
       <DayDialog day={editingDay} onClose={closeDayDialog} />

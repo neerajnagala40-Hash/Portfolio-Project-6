@@ -7,11 +7,14 @@ import { Place } from './place.js';
 import { CatalogPlace } from './catalog-place.js';
 import { Invite } from './invite.js';
 import { Activity } from './activity.js';
+import { Expense } from './expense.js';
+import { Settlement } from './settlement.js';
+import { Balance } from './balance.js';
 
-const models = { User, RefreshToken, Trip, Day, Place, CatalogPlace, Invite, Activity };
+const models = { User, RefreshToken, Trip, Day, Place, CatalogPlace, Invite, Activity, Expense, Settlement, Balance };
 
 export function registerModels() {
   return models;
 }
 
-export { User, RefreshToken, Trip, Day, Place, CatalogPlace, Invite, Activity };
+export { User, RefreshToken, Trip, Day, Place, CatalogPlace, Invite, Activity, Expense, Settlement, Balance };

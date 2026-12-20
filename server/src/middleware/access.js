@@ -7,6 +7,8 @@
 import { Trip } from '../models/trip.js';
 import { Day } from '../models/day.js';
 import { Place } from '../models/place.js';
+import { Expense } from '../models/expense.js';
+import { Settlement } from '../models/settlement.js';
 import { buildRoleMap, can } from '../lib/permissions.js';
 import { ForbiddenError, NotFoundError } from '../errors/app-error.js';
 
@@ -21,7 +23,9 @@ function loaderFor(Model, param) {
 const loaders = new Map([
   ['trip', async function loadTripParam(req) { return { tripId: req.params.tripId, doc: null }; }],
   ['day', loaderFor(Day, 'dayId')],
-  ['place', loaderFor(Place, 'placeId')]
+  ['place', loaderFor(Place, 'placeId')],
+  ['expense', loaderFor(Expense, 'expenseId')],
+  ['settlement', loaderFor(Settlement, 'settlementId')]
 ]);
 
 // Later phases (expenses, invites) add their own loaders.

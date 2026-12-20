@@ -49,5 +49,12 @@ describe('catalogue and seed', function suite() {
     assert.equal(login.status, 200);
     const trips = await client.get('/api/trips', { token: login.body.accessToken });
     assert.deepEqual(trips.body.trips.map(function role(t) { return t.myRole; }), ['viewer']);
+
+    // Seeded money obeys the same rules as the API: balances sum to zero.
+    assert.deepEqual({ expenses: counts.expenses, settlements: counts.settlements }, { expenses: 5, settlements: 1 });
+    const balances = await client.get(`/api/trips/${paris._id}/balances`, { token: login.body.accessToken });
+    assert.equal(balances.status, 200);
+    assert.equal(balances.body.balances.reduce(function sum(acc, b) { return acc + b.netMinor; }, 0), 0);
+    assert.ok(balances.body.suggestions.length >= 1);
   });
 });

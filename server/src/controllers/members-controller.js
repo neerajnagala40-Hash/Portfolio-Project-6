@@ -3,6 +3,7 @@
 // owner could never invite anyone or be deleted again.
 import { Trip } from '../models/trip.js';
 import { User } from '../models/user.js';
+import { Balance } from '../models/balance.js';
 import { checkRoleChange } from '../lib/permissions.js';
 import { validData } from '../validators/common.js';
 import { announce } from '../services/trip-events.js';
@@ -57,6 +58,11 @@ export async function remove(req, res) {
   const problem = checkRoleChange(roles, userId, null);
   if (problem === 'NOT_A_MEMBER') throw new NotFoundError('That person is not in this trip');
   if (problem === 'LAST_OWNER') throw new ConflictError(leaving ? 'You are the only owner. Make someone else an owner first, or delete the trip' : LAST_OWNER);
+
+  // Leaving with money owed (either way) would leave the group's balances
+  // unsettleable from inside the app.
+  const balance = await Balance.findOne({ trip: trip._id, user: userId, netMinor: { $ne: 0 } }).select('_id').lean();
+  if (balance) throw new ConflictError(leaving ? 'Settle up first: you still owe or are owed money in this trip' : 'Settle up first: this person still owes or is owed money in this trip');
 
   const result = await Trip.updateOne(
     { _id: trip._id, 'members.user': userId, ...(roles.get(userId) === 'owner' ? anotherOwner(userId) : {}) },

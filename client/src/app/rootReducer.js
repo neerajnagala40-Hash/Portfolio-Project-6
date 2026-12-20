@@ -6,12 +6,14 @@ import authReducer, { logout, logoutEverywhere, sessionExpired } from '../featur
 import tripsReducer from '../features/trips/tripsSlice.js';
 import itineraryReducer from '../features/itinerary/itinerarySlice.js';
 import collabReducer from '../features/collab/collabSlice.js';
+import moneyReducer from '../features/money/moneySlice.js';
 
 const reducers = {
   auth: authReducer,
   trips: tripsReducer,
   itinerary: itineraryReducer,
-  collab: collabReducer
+  collab: collabReducer,
+  money: moneyReducer
 };
 
 const RESET_ON = new Set([logout.fulfilled.type, logoutEverywhere.fulfilled.type, sessionExpired.type]);

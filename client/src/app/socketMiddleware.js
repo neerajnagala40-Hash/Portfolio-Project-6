@@ -9,6 +9,7 @@ import { login, register, restoreSession, logout, logoutEverywhere, sessionExpir
 import { fetchTrip, tripClosed, tripEventReceived, tripAccessLost } from '../features/itinerary/itinerarySlice.js';
 import { fetchTrips } from '../features/trips/tripsSlice.js';
 import { connectionChanged, presenceUpdated, activityReceived, fetchMyInvites } from '../features/collab/collabSlice.js';
+import { fetchMoney } from '../features/money/moneySlice.js';
 
 // Which day the user is looking at (sent to the others as presence).
 export const dayFocused = createAction('collab/dayFocused');
@@ -38,6 +39,11 @@ export function createSocketMiddleware(createSocket = createDefaultSocket) {
     function token() { return store.getState().auth.accessToken; }
     function online() { return Boolean(socket && socket.connected); }
 
+    // The Money tab loaded for this trip? Then reload it too.
+    function reloadMoney(tripId) {
+      if (store.getState().money.tripId === tripId) store.dispatch(fetchMoney(tripId));
+    }
+
     function sendDay() {
       if (online() && currentTrip) socket.emit('presence:day', { tripId: currentTrip, dayId: currentDay });
     }
@@ -61,7 +67,10 @@ export function createSocketMiddleware(createSocket = createDefaultSocket) {
         joinCurrentTrip();
         // Events sent while we were offline are lost: reload the open trip so
         // nothing is missed (versions keep the merge safe).
-        if (hasConnectedBefore && currentTrip) store.dispatch(fetchTrip(currentTrip));
+        if (hasConnectedBefore && currentTrip) {
+          store.dispatch(fetchTrip(currentTrip));
+          reloadMoney(currentTrip);
+        }
         hasConnectedBefore = true;
       });
 
@@ -94,7 +103,10 @@ export function createSocketMiddleware(createSocket = createDefaultSocket) {
       // Roles or members changed: reload the trip, so members and buttons
       // match the new permissions (the server enforces them either way).
       socket.on('trip:members', function members({ tripId }) {
-        if (tripId === currentTrip) store.dispatch(fetchTrip(tripId));
+        if (tripId === currentTrip) {
+          store.dispatch(fetchTrip(tripId));
+          reloadMoney(tripId);
+        }
       });
 
       // My own membership changed (joined, removed, trip deleted).

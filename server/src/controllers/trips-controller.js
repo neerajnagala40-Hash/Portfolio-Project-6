@@ -3,6 +3,8 @@
 import { Trip } from '../models/trip.js';
 import { Day } from '../models/day.js';
 import { Place } from '../models/place.js';
+import { Expense } from '../models/expense.js';
+import { Settlement } from '../models/settlement.js';
 import { validData } from '../validators/common.js';
 import { runInTransaction } from '../services/transaction.js';
 import { deleteTripCascade } from '../services/trip-cleanup.js';
@@ -58,6 +60,13 @@ export async function update(req, res) {
   const startDate = data.startDate || trip.startDate;
   const endDate = data.endDate || trip.endDate;
   const datesChanged = startDate !== trip.startDate || endDate !== trip.endDate;
+
+  // Every amount is stored in the trip's currency; switching it would make
+  // ₹500 silently read as $500. Allowed only before any money is recorded.
+  if (data.currency && data.currency !== trip.currency) {
+    const recorded = await Expense.exists({ trip: trip._id }) || await Settlement.exists({ trip: trip._id });
+    if (recorded) throw new ConflictError('The currency can\'t change once expenses are recorded: every amount is in the current currency');
+  }
 
   let changes = { add: [], remove: [] };
   if (datesChanged) {

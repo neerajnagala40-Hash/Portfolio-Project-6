@@ -2,6 +2,7 @@
 // database (a replica set, so transactions work), so integration tests send
 // real HTTP requests with Node's fetch (instead of supertest, which isn't a
 // course tool).
+import appEvents from '../../src/services/events.js';
 import http from 'node:http';
 import mongoose from 'mongoose';
 import { connectDatabase, disconnectDatabase } from '../../src/config/database.js';
@@ -36,6 +37,7 @@ export async function startTestServer(options = {}) {
       if (options.detach) await options.detach();
       server.closeAllConnections();
       await new Promise(function closeServer(resolve) { server.close(resolve); });
+      await appEvents.drain();
       await disconnectDatabase();
     }
   };

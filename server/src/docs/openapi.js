@@ -32,6 +32,8 @@ const P = {
   placeId: pathParam('placeId', 'Place id'),
   catalogPlaceId: pathParam('catalogPlaceId', 'Catalogue entry id'),
   inviteId: pathParam('inviteId', 'Invite id'),
+  expenseId: pathParam('expenseId', 'Expense id'),
+  settlementId: pathParam('settlementId', 'Settlement id'),
   memberId: pathParam('userId', 'The member\'s user id'),
   clientHeader: { name: 'X-TripWeave-Client', in: 'header', required: true, schema: { type: 'string', enum: ['1'] }, description: 'CSRF guard: required on the routes that read the refresh cookie' }
 };
@@ -108,6 +110,22 @@ const schemas = {
     trip: obj({ id, title: { type: 'string' }, destination: { type: 'string' }, startDate: dateOnly, endDate: dateOnly }),
     invitedBy: obj({ id, name: { type: 'string' } })
   }),
+  Expense: obj({
+    id, trip: id, description: { type: 'string', example: 'Dinner at Trastevere' }, amountMinor: minor,
+    category: { type: 'string', enum: ['food', 'transport', 'lodging', 'activities', 'shopping', 'other'] }, date: dateOnly, paidBy: id,
+    splitMode: { type: 'string', enum: ['equal', 'shares', 'exact'] },
+    shares: { type: 'array', items: obj({ user: id, amountMinor: minor, weight: { type: 'integer', nullable: true }, requestedMinor: { ...minor, nullable: true } }) },
+    version: { type: 'integer' }, createdBy: id, createdAt: date, updatedAt: date
+  }),
+  ExpenseInput: obj({
+    description: { type: 'string', maxLength: 100 }, amountMinor: { ...minor, minimum: 1 }, category: { type: 'string', enum: ['food', 'transport', 'lodging', 'activities', 'shopping', 'other'] }, date: dateOnly, paidBy: id,
+    split: obj({ mode: { type: 'string', enum: ['equal', 'shares', 'exact'] }, participants: { type: 'array', items: obj({ user: id, weight: { type: 'integer', minimum: 0, maximum: 100 }, amountMinor: minor }, ['user']) } }, ['mode', 'participants'])
+  }),
+  Balances: obj({
+    balances: { type: 'array', items: obj({ user: obj({ id, name: { type: 'string' } }), isMember: { type: 'boolean' }, netMinor: { type: 'integer', description: '> 0 the group owes them; < 0 they owe' }, paidMinor: minor, shareMinor: minor }) },
+    suggestions: { type: 'array', items: obj({ from: obj({ id, name: { type: 'string' } }), to: obj({ id, name: { type: 'string' } }), amountMinor: minor }), description: 'At most n − 1 payments (two max-heaps); not always the minimum' }
+  }),
+  Settlement: obj({ id, trip: id, from: id, to: id, amountMinor: minor, note: { type: 'string' }, createdBy: id, createdAt: date }),
   Activity: obj({ id, trip: id, actor: id, actorName: { type: 'string' }, type: { type: 'string', example: 'place.moved' }, summary: { type: 'string', example: 'Eli moved Louvre Museum to 2027-04-15' }, data: { type: 'object' }, createdAt: date }),
   PageMeta: obj({ page: { type: 'integer' }, limit: { type: 'integer' }, total: { type: 'integer' }, pages: { type: 'integer' } })
 };
@@ -182,6 +200,23 @@ const paths = {
     delete: op('Members', 'Leave (yourself) or remove someone (owner)', { params: [P.tripId, P.memberId], ok: 204, errors: [403, 404, 409], description: 'Their open tabs are taken out of the trip\'s live room at once.' })
   },
   '/trips/{tripId}/activity': { get: op('Members', 'The trip\'s activity log, newest first', { params: [P.tripId, { name: 'before', in: 'query', schema: id, description: 'Cursor: nextBefore of the previous page' }, { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 50, default: 20 } }], okSchema: obj({ activity: { type: 'array', items: ref('Activity') }, nextBefore: { ...id, nullable: true } }), errors: [404] }) },
+  '/trips/{tripId}/expenses': {
+    get: op('Money', 'Expenses of a trip, with totals by category', { params: [P.tripId, { name: 'category', in: 'query', schema: { type: 'string' } }], okSchema: obj({ expenses: { type: 'array', items: ref('Expense') }, summary: obj({ totalMinor: minor, budgetMinor: minor, byCategory: { type: 'array', items: obj({ category: { type: 'string' }, totalMinor: minor, count: { type: 'integer' } }) } }) }), errors: [404] }),
+    post: op('Money', 'Record an expense (owner, editor)', { params: [P.tripId], ok: 201, body: { allOf: [ref('ExpenseInput')], required: ['description', 'amountMinor', 'date', 'paidBy', 'split'] }, okSchema: { allOf: [obj({ expense: ref('Expense') }), ref('Balances')] }, errors: [400, 403, 404, 409], description: 'One transaction: the expense, every affected balance row and the activity line. Equal and shares splits give the leftover minor units to the first members (in member order), so shares always sum to the total.' })
+  },
+  '/expenses/{expenseId}': {
+    patch: op('Money', 'Edit an expense (owner, editor)', { params: [P.expenseId], body: { allOf: [ref('ExpenseInput'), obj({ version: { type: 'integer' } })] }, okSchema: { allOf: [obj({ expense: ref('Expense') }), ref('Balances')] }, errors: [400, 403, 404, 409], description: 'Undoes the old effect on balances and applies the new one in the same transaction. With version: 409 + details.current if someone saved first.' }),
+    delete: op('Money', 'Delete an expense (owner, editor)', { params: [P.expenseId], okSchema: ref('Balances'), errors: [403, 404] })
+  },
+  '/trips/{tripId}/balances': { get: op('Money', 'Who owes whom, and suggested payments', { params: [P.tripId], okSchema: { allOf: [ref('Balances'), obj({ settlements: { type: 'array', items: ref('Settlement') } })] }, errors: [404] }) },
+  '/trips/{tripId}/settlements': { post: op('Money', 'Record a payment between two members (owner, editor)', { params: [P.tripId], ok: 201, body: obj({ from: id, to: id, amountMinor: { ...minor, minimum: 1 }, note: { type: 'string', maxLength: 200 } }, ['from', 'to', 'amountMinor']), okSchema: { allOf: [obj({ settlement: ref('Settlement') }), ref('Balances')] }, errors: [400, 403, 404], description: 'Recorded, not sent: no money moves. One transaction with the two balance rows.' }) },
+  '/settlements/{settlementId}': { delete: op('Money', 'Remove a recorded payment (owner, editor)', { params: [P.settlementId], okSchema: ref('Balances'), errors: [403, 404] }) },
+  '/trips/{tripId}/share': {
+    get: op('Members', 'Is the public link on? (owner)', { params: [P.tripId], okSchema: obj({ share: obj({ enabled: { type: 'boolean' }, createdAt: { ...date, nullable: true } }) }), errors: [403, 404] }),
+    post: op('Members', 'Create a new public read-only link (owner)', { params: [P.tripId], ok: 201, okSchema: obj({ share: obj({ enabled: { type: 'boolean' }, createdAt: date, url: { type: 'string' } }) }), errors: [403, 404], description: 'Any older link stops working. The token is stored hashed, so the link is shown only now.' }),
+    delete: op('Members', 'Turn the public link off (owner)', { params: [P.tripId], ok: 204, errors: [403, 404] })
+  },
+  '/share/view': { post: op('Members', 'The itinerary behind a public link (public)', { auth: false, body: TOKEN, okSchema: obj({ trip: obj({ title: { type: 'string' }, destination: { type: 'string' }, startDate: dateOnly, endDate: dateOnly, currency: { type: 'string' }, memberCount: { type: 'integer' }, days: { type: 'array', items: ref('Day') } }) }), errors: [400, 404], description: 'No expenses, balances, names or email addresses. Sent with X-Robots-Tag: noindex.' }) },
   '/users/{userId}/avatar': {
     get: {
       ...op('Profile', 'A user\'s avatar (public: used in <img src>)', { auth: false, params: [P.userId], errors: [404] }),
@@ -202,7 +237,7 @@ export function buildOpenApiSpec() {
         + 'Errors always look like `{ "error": { "code", "message", "details?" } }`. Money is always an integer in minor units (paise, cents).'
     },
     servers: [{ url: `${config.appUrl}/api` }],
-    tags: ['Auth', 'Profile', 'Trips', 'Itinerary', 'Planning', 'Members', 'Catalogue', 'Meta'].map(function tag(name) { return { name }; }),
+    tags: ['Auth', 'Profile', 'Trips', 'Itinerary', 'Planning', 'Members', 'Money', 'Catalogue', 'Meta'].map(function tag(name) { return { name }; }),
     components: {
       securitySchemes: { bearer: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' } },
       schemas

@@ -26,12 +26,23 @@ const tripSchema = new mongoose.Schema({
   members: { type: [memberSchema], default: [] },
   createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   // Bumped on every change, so clients can ignore stale socket events (B10).
-  version: { type: Number, default: 0 }
+  version: { type: Number, default: 0 },
+  // Public read-only link (B11): only the SHA-256 of its token is stored.
+  share: {
+    tokenHash: { type: String, default: null },
+    createdAt: { type: Date, default: null }
+  },
+  // Reminder keys already sent ("start:2027-04-14"), so the job never sends
+  // the same reminder twice (B13).
+  remindersSent: { type: [String], default: [] }
 }, { timestamps: true });
 
 // "My trips" is a query on members.user; this index makes it fast.
 tripSchema.index({ 'members.user': 1, startDate: 1 });
 
-tripSchema.plugin(toJsonPlugin);
+// Share links are looked up by hash; most trips have none (partial index).
+tripSchema.index({ 'share.tokenHash': 1 }, { unique: true, partialFilterExpression: { 'share.tokenHash': { $type: 'string' } } });
+
+tripSchema.plugin(toJsonPlugin, { hide: ['share', 'remindersSent'] });
 
 export const Trip = mongoose.models.Trip || mongoose.model('Trip', tripSchema);

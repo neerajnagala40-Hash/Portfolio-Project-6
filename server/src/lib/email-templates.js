@@ -31,3 +31,29 @@ ${button(link, 'Accept the invitation')}
 <p>The link works for ${days} days. No account yet? Create one with this email address from the link.</p>`);
   return { subject, text, html };
 }
+
+export function tripStartingEmail({ userName, tripTitle, destination, startDate, daysUntil, placeCount, link }) {
+  const when = daysUntil === 1 ? 'tomorrow' : `in ${daysUntil} days`;
+  const subject = `"${tripTitle}" starts ${when}`;
+  const text = `Hi ${userName},\n\nYour trip "${tripTitle}" to ${destination} starts ${when} (${startDate}). `
+    + `${placeCount} ${placeCount === 1 ? 'place is' : 'places are'} planned so far.\n\nOpen the itinerary: ${link}\n\nHave a great trip!`;
+  const html = layout(subject, `<p>Hi ${escapeHtml(userName)},</p>
+<p>Your trip <strong>${escapeHtml(tripTitle)}</strong> to ${escapeHtml(destination)} starts ${escapeHtml(when)} (${escapeHtml(startDate)}). ${placeCount} ${placeCount === 1 ? 'place is' : 'places are'} planned so far.</p>
+${button(link, 'Open the itinerary')}<p>Have a great trip!</p>`);
+  return { subject, text, html };
+}
+
+// lines: [{ title, amountText, owed (true = they owe you), link }]
+export function balancesDigestEmail({ userName, lines }) {
+  const subject = lines.length === 1 ? `Unsettled balance in "${lines[0].title}"` : `Unsettled balances in ${lines.length} trips`;
+  const describe = function describe(line) { return line.owed ? `you are owed ${line.amountText}` : `you owe ${line.amountText}`; };
+  const text = `Hi ${userName},\n\nSome trip costs are not settled yet:\n\n`
+    + lines.map(function line(l) { return `- ${l.title}: ${describe(l)} (${l.link})`; }).join('\n')
+    + '\n\nThe balances page in each trip suggests who pays whom. You get this at most once a week while something is unsettled.';
+  const items = lines.map(function item(l) {
+    return `<li><a href="${escapeHtml(l.link)}">${escapeHtml(l.title)}</a>: ${escapeHtml(describe(l))}</li>`;
+  }).join('');
+  const html = layout(subject, `<p>Hi ${escapeHtml(userName)},</p><p>Some trip costs are not settled yet:</p><ul>${items}</ul>
+<p style="color:#4a5a56">The balances page in each trip suggests who pays whom. You get this at most once a week while something is unsettled.</p>`);
+  return { subject, text, html };
+}
