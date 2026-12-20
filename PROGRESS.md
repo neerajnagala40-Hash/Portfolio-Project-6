@@ -81,6 +81,7 @@ None. All answered on 2026-12-20 (see the decisions table).
 5. Say "start the build": Claude runs Phases 1–8, committing after each, explaining each in plain words, and stops only for the owner's review before pushing and for AWS at Phase 8.
 
 ## Session log
+- **2026-12-20 (deploy complete):** Lighthouse via PageSpeed Insights on the live site: 100/100/100/100 (home mobile + desktop, /login mobile). README and guide carry the live addresses. Checkpoint branch `v1-live` created at e77fec9. Remaining: README screenshots in `docs/screenshots/` (taken on localhost with the seeded data).
 - **2026-12-20:** Render site live at https://tripweave-txel.onrender.com (Blueprint); `CLIENT_URL` set on EC2; Atlas seeded (`--remote`); owner checked logins and live editing ("works"); Claude checked public pages, CSP, socket CORS, share 404 without logging in. Proxies counted → `TRUST_PROXY_HOPS=4`.
 - **2026-12-20:** owner set up Atlas user (readWrite on `tripweave`, cluster shared with HireHub), AWS Free plan, EC2 t3.micro in Mumbai with Elastic IP 13.205.85.228, Node 24 + Nginx + PM2 + ufw + 1 GB swap, `.env` typed on the server (`read -s`, chmod 600), PM2 startup, logrotate, certbot HTTPS for `13-205-85-228.sslip.io` (renewal dry run OK). Problem met: SSH timed out until the security group's SSH source was set to the owner's current IP. `render.yaml` now points at the API.
 - **2026-12-20:** owner tested locally ("It looks good") and approved; created the public repo `Portfolio-Project-6` and pushed `main`. Next: Atlas, AWS/EC2, Render (deploy/EC2_SETUP.md).
